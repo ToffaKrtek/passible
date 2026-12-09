@@ -1,4 +1,5 @@
 # Сборка и объектные файлы
+/src/bpf/vmlinux.h
 /build/
 /CMakeCache.txt
 /CMakeFiles/

@@ -3,7 +3,7 @@
 #include "types.h"
 #include <asm-generic/errno-base.h>
 #include <bpf/libbpf.h>
-#include <signal.h>
+// #include <signal.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -15,6 +15,14 @@ int bpf_loader_init(void) {
     fprintf(stderr, "Failed to open and load BPF skeleton\n");
     return EXIT_WITH_ERROR;
   }
+  int err = passible_bpf__attach(skel);
+  if (err) {
+    fprintf(stderr, "Failed to attach BPF skeleton\n");
+    passible_bpf__destroy(skel);
+    skel = NULL;
+    return EXIT_WITH_ERROR;
+  }
+
   return EXIT_OK;
 }
 
