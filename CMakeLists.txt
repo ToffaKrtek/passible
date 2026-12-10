@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.19)
 project(passible C)
 
 set(CMAKE_STANDARD 11)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_REQUIRED ON)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -g -O2")
 
 find_package(PkgConfig REQUIRED)
