@@ -7,6 +7,7 @@
 #include <yaml.h>
 
 const char *DEFAULT_LOG_FILE = "/var/log/passible.log";
+const char *DEFAULT_CONFIG_FILE = "/etc/passible/conf.yml";
 
 passible_log_level get_log_level(char *level) {
   if (strcmp(level, "error") == 0) {

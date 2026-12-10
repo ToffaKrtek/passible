@@ -1,6 +1,9 @@
 #include <stddef.h>
 #include <yaml.h>
 
+extern const char *DEFAULT_LOG_FILE;
+extern const char *DEFAULT_CONFIG_FILE;
+
 typedef struct {
   int ignore_localhost;
   int ignore_private_networks;

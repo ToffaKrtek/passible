@@ -2,9 +2,45 @@
 #include "config.h"
 #include "logging.h"
 #include "types.h"
+#include <bits/getopt_core.h>
+#include <getopt.h>
 #include <stdio.h>
 
+#define APP_VERSION "0.1.0"
+
+static void print_usage(const char *prog_name) {
+  printf("Usage: %s [OPTIONS]\n"
+         "Options:\n"
+         "  -c, --config <path> Path to configuration file (default: %s)\n"
+         "  -h, --help  Show this help message and exit\n"
+         "  -v, --version Show version information\n",
+         prog_name, DEFAULT_CONFIG_FILE);
+}
+
 int main(int argc, char *argv[]) {
+  const char *config_path = DEFAULT_CONFIG_FILE;
+  int opt;
+  static struct option long_options[] = {{"config", required_argument, 0, 'c'},
+                                         {"help", no_argument, 0, 'h'},
+                                         {"version", no_argument, 0, 'v'},
+                                         {0, 0, 0, 0}};
+  while ((opt = getopt_long(argc, argv, "c:hv", long_options, NULL)) != -1) {
+    switch (opt) {
+    case 'c':
+      config_path = optarg;
+      break;
+    case 'h':
+      print_usage(argv[0]);
+      return EXIT_OK;
+    case 'v':
+      printf("passible version %s\n", APP_VERSION);
+      return EXIT_OK;
+    case '?':
+    default:
+      print_usage(argv[0]);
+      return EXIT_FAIL;
+    }
+  }
   // TODO:: init loger (open file/join to journald)
   logging_init("/tmp/passible_test.log"); // TEST
   // logging_alert("{\"test\" : true}");     // TEST
