@@ -2,7 +2,6 @@
 #include "config.h"
 #include "logging.h"
 #include "types.h"
-#include <bits/getopt_core.h>
 #include <getopt.h>
 #include <stdio.h>
 
@@ -12,22 +11,28 @@ static void print_usage(const char *prog_name) {
   printf("Usage: %s [OPTIONS]\n"
          "Options:\n"
          "  -c, --config <path> Path to configuration file (default: %s)\n"
+         "  -l, --logpath <path> Path to log file (default: %s)\n"
          "  -h, --help  Show this help message and exit\n"
          "  -v, --version Show version information\n",
-         prog_name, DEFAULT_CONFIG_FILE);
+         prog_name, DEFAULT_CONFIG_FILE, DEFAULT_LOG_FILE);
 }
 
 int main(int argc, char *argv[]) {
   const char *config_path = DEFAULT_CONFIG_FILE;
+  const char *log_path = DEFAULT_LOG_FILE;
   int opt;
   static struct option long_options[] = {{"config", required_argument, 0, 'c'},
+                                         {"logpath", required_argument, 0, 'l'},
                                          {"help", no_argument, 0, 'h'},
                                          {"version", no_argument, 0, 'v'},
                                          {0, 0, 0, 0}};
-  while ((opt = getopt_long(argc, argv, "c:hv", long_options, NULL)) != -1) {
+  while ((opt = getopt_long(argc, argv, "c:l:hv", long_options, NULL)) != -1) {
     switch (opt) {
     case 'c':
       config_path = optarg;
+      break;
+    case 'l':
+      log_path = optarg;
       break;
     case 'h':
       print_usage(argv[0]);
@@ -42,7 +47,7 @@ int main(int argc, char *argv[]) {
     }
   }
   // TODO:: init loger (open file/join to journald)
-  logging_init("/tmp/passible_test.log"); // TEST
+  logging_init(config_path, log_path); // TEST
   // logging_alert("{\"test\" : true}");     // TEST
 
   // TODO:: load conf.yml + optional flag '-c'

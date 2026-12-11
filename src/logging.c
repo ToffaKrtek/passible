@@ -4,7 +4,7 @@
 
 static FILE *fptr;
 
-int logging_init(const char *log_path) {
+int logging_init(const char *conf_path, const char *log_path) {
   if (!log_path || log_path[0] == '\0') {
     fptr = stderr;
   } else {
