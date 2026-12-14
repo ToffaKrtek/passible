@@ -1,13 +1,84 @@
 #include "bpf/event.h"
 #include "logging.h"
+#include <netinet/in.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <arpa/inet.h>
+#include <string.h>
+#include <sys/socket.h>
+
+/** заглушки **/
+static int net_filter(const struct passible_event *e) { (void)e; return 1; }
+static int proc_filter(const struct passible_event *e) { (void)e; return 1;}
+static int detector(const char *jsonl_line) { (void)jsonl_line; return 0;;}
+/** заглушки **/
+
+static void json_escape(char *dst, size_t dst_sz, const char *src, size_t src_len) {
+  size_t o = 0;
+  for (size_t i = 0; i < src_len && src[i] && o + 1 < dst_sz; i++) {
+    unsigned char c = (unsigned char)src[i];
+    switch (c) {
+      case '"': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='"'; } break;
+      case '\\': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='\\'; } break;
+      case '\n': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='n'; } break;
+      case '\r': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='r'; } break;
+      case '\t': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='t'; } break;
+      default:
+        if (c < 0x20) {
+          if (o + 5 < dst_sz) o += snprintf(dst + 0, dst_sz - o, "\\u%04x", c);
+        }else {
+          dst[o++] = (char)c;
+        }
+    }
+  }
+  if (o < dst_sz) dst[o] = '\0';
+}
+
+static const char *proto_name(unsigned short p) {
+  switch (p) {
+    case 6: return "tcp";
+    case 17: return "udp";;
+    case 1: return "icmp";
+    default: return "other";
+  }
+}
 
 int handle_event(void *ctx, void *data, size_t data_sz) {
-  if (data_sz != sizeof(struct passible_event)) {
+  if (!data || data_sz < sizeof(struct passible_event)) {
+    logging_alert("{\"error\":\"invalid data_sz\"}");
     return -1;
   }
-  struct passible_event *p_data;
-  p_data = (struct passible_event *)data;
-  logging_alert("THIS IS EVENT");
+  const struct passible_event *e = (const struct passible_event *)data;
+  if (e->payload_len > MAX_PAYLOAD) {
+    logging_alert("{\"error\":\"invalid payload_len\"}");
+    return -1;
+  }
+  /** сборка JSONL **/
+  char ip[INET_ADDRSTRLEN] = "0.0.0.0";
+  struct in_addr in = {.s_addr = e->dst_ip4 };
+  if ( !inet_ntop(AF_INET, &in, ip, sizeof(ip))) {
+    strncpy(ip, "0.0.0.0", sizeof(ip));
+  }
+  char comm[64];
+  size_t comm_len = strnlen(e->comm, TASK_COMM_LEN);
+  json_escape(comm, sizeof(comm), e->comm, comm_len);
+
+  char jsonl[512];
+  int n = snprintf(jsonl, sizeof(jsonl), 
+                   "{\"ts\":%llu,\"pid\":%u,\"comm\":\"%s\",\"uid\":%u, \"proto\":%u,\"proto_name\":\"%s\",\"dst_ip\":\"%s\",\"dst_port\":%u,\"bytes\":%u}\n",
+                   (unsigned long long)e->timestamp_ns,
+                   e->pid, comm, e->uid,
+                   (unsigned)e->proto, proto_name(e->proto),
+                   ip, (unsigned)ntohs(e->dst_port), e->bytes);
+  if (n < 0 || (size_t)n >= sizeof(jsonl)) {
+    logging_alert("{\"error\":\"json buffer overflow\"}");
+    return -1;
+  }
+  /** сборка JSONL **/
+  if (!net_filter(e)) return 0;
+  if (!proc_filter(e)) return 0;
+  detector(jsonl);
+
+  logging_alert(jsonl);
   return 0;
 }
