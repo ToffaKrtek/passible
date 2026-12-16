@@ -1,5 +1,6 @@
 #include "bpf/event.h"
 #include "logging.h"
+#include "comm.h"
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -59,9 +60,15 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
   if ( !inet_ntop(AF_INET, &in, ip, sizeof(ip))) {
     strncpy(ip, "0.0.0.0", sizeof(ip));
   }
+  char raw_comm[TASK_COMM_LEN];
   char comm[64];
-  size_t comm_len = strnlen(e->comm, TASK_COMM_LEN);
-  json_escape(comm, sizeof(comm), e->comm, comm_len);
+  if (resolve_proc_name(e->pid, raw_comm, sizeof(raw_comm)) == 0){
+    size_t comm_len = strnlen(raw_comm, TASK_COMM_LEN);
+    json_escape(comm, sizeof(comm), raw_comm, comm_len);
+  }else {
+    size_t comm_len = strnlen(e->comm, TASK_COMM_LEN);
+    json_escape(comm, sizeof(comm), e->comm, comm_len);
+  }
 
   char jsonl[512];
   int n = snprintf(jsonl, sizeof(jsonl), 

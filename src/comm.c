@@ -1,0 +1,22 @@
+#include "comm.h"
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+static const int MAX_PATH_LEN = 64;
+
+int resolve_proc_name(int pid, char *buf, size_t buf_size) {
+  char path[MAX_PATH_LEN];
+  snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+
+  FILE *fp = fopen(path, "r");
+  if (!fp) return -1;
+
+  if (!fgets(buf, buf_size, fp)) {
+    fclose(fp);
+    return -1;
+  }
+  fclose(fp);
+  buf[strcspn(buf, "\n")] = '\0';
+  return 0;
+}

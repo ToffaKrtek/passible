@@ -26,6 +26,7 @@ add_executable(passible
   src/bpf_loader.c
   src/event_handler.c
   src/logging.c
+  src/comm.c
 )
 
 target_include_directories(passible PRIVATE src)
