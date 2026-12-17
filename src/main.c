@@ -1,6 +1,7 @@
 #include "bpf_loader.h"
 #include "config.h"
 #include "logging.h"
+#include "netfilter.h"
 #include "types.h"
 #include <getopt.h>
 #include <stdio.h>
@@ -58,8 +59,9 @@ int main(int argc, char *argv[]) {
   }
 
   // TODO:: load conf.yml + optional flag '-c'
+  int err;
   passible_config conf;
-  int err = config_load(config_path, &conf);
+  err = config_load(config_path, &conf);
   if (err) {
     return EXIT_FAIL;
   }
@@ -72,6 +74,10 @@ int main(int argc, char *argv[]) {
   // TODO:: init loger (open file/join to journald)
   logging_init(&conf, log_path); // TEST
   // logging_alert("{\"test\" : true}");     // TEST
+  err = netfilter_init(&conf);
+  if (err) {
+    return EXIT_FAIL;
+  }
 
 
   // TODO:: load eBPF-app by skeleton
@@ -90,7 +96,8 @@ int main(int argc, char *argv[]) {
 
   // BREAK
   bpf_loader_destroy();
-  logging_shutdown(); // TEST
+  logging_shutdown();
+  netfilter_shutdown();
   clean(&conf);
   return EXIT_OK;
 }

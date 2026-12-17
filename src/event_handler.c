@@ -1,5 +1,6 @@
 #include "types.h"
 #include "logging.h"
+#include "netfilter.h"
 #include "comm.h"
 #include "bpf/event.h"
 #include <netinet/in.h>
@@ -9,8 +10,8 @@
 #include <string.h>
 #include <sys/socket.h>
 
+static int net_filter(const struct passible_event *e) { return netfilter_filter(e); }
 /** заглушки **/
-static int net_filter(const struct passible_event *e) { (void)e; return 1; }
 static int proc_filter(const struct passible_event *e) { (void)e; return 1;}
 static int detector(const char *jsonl_line) { (void)jsonl_line; return 0;;}
 /** заглушки **/
