@@ -30,8 +30,8 @@ compile_commands.json
 *.jsonl
 
 # Конфигурация (шаблоны — в репо, реальные — нет)
-/etc/
-!conf.yml.example
+# /etc/
+# !/etc/conf.yml
 
 # Пакеты и зависимости (если они локально в репо)
 /libbpf/

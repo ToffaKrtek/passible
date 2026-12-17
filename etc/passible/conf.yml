@@ -1,5 +1,6 @@
 log_file: /tmp/passible.log
 log_level: info
+log_target: file
 network:
   ignore_localhost: true
   ignore_private_networks: true
