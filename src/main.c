@@ -63,7 +63,10 @@ int main(int argc, char *argv[]) {
   if (err) {
     return EXIT_FAIL;
   }
-  if (is_debug) print_config(&conf);
+  if (is_debug) {
+    print_config(&conf);
+    conf.log_level = 3; // PASSIBLE_LOG_LEVEL_DEBUG
+  }
   // print_config(&conf);
   // config_free(&conf);
   // TODO:: init loger (open file/join to journald)
@@ -75,7 +78,7 @@ int main(int argc, char *argv[]) {
   if (bpf_loader_init() != 0) {
     return EXIT_FAIL;
   }
-  printf("passible starting...");
+  printf("passible starting...\n");
   bpf_loader_start_event_loop();
   // TODO:: SIGINT/SIGTERM -> correctly upload BPF and exit
   // TODO:: loop for ring buffer:

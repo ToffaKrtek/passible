@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 static FILE *fptr;
+static passible_log_level conf_lvl = PASSIBLE_LOG_LEVEL_ERROR;
 
 int logging_init(const char *conf_path, const char *log_path) {
   if (!log_path || log_path[0] == '\0') {
@@ -17,9 +18,8 @@ int logging_init(const char *conf_path, const char *log_path) {
   return EXIT_OK;
 }
 
-void logging_alert(const char *event) {
-  if (!event)
-    return;
+void logging_alert(passible_log_level lvl, const char *event) {
+  if (!event || lvl < conf_lvl) return;
   fprintf(fptr, "%s\n", event);
   fflush(fptr);
 }

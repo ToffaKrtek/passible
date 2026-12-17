@@ -1,5 +1,6 @@
 #include <stddef.h>
 #include <yaml.h>
+#include "types.h"
 
 extern const char *DEFAULT_LOG_FILE;
 extern const char *DEFAULT_CONFIG_FILE;
@@ -26,12 +27,6 @@ typedef struct {
   int port;
 } passible_prometheus_config;
 
-typedef enum {
-  PASSIBLE_LOG_LEVEL_ERROR = 0,
-  PASSIBLE_LOG_LEVEL_WARNING = 1,
-  PASSIBLE_LOG_LEVEL_INFO = 2,
-  PASSIBLE_LOG_LEVEL_DEBUG = 3,
-} passible_log_level;
 
 typedef struct {
   char *log_file;
@@ -40,8 +35,6 @@ typedef struct {
   passible_detection_config detection;
   passible_prometheus_config prometheus;
 } passible_config;
-
-passible_log_level get_log_level(char *level);
 
 int config_load(const char *path, passible_config *out);
 

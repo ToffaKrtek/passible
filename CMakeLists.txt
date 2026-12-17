@@ -27,6 +27,7 @@ add_executable(passible
   src/event_handler.c
   src/logging.c
   src/comm.c
+  src/log_level.c
 )
 
 target_include_directories(passible PRIVATE src)

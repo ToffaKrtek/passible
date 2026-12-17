@@ -1,5 +1,6 @@
 #include "config.h"
 #include "types.h"
+#include "log_level.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,29 +9,6 @@
 
 const char *DEFAULT_LOG_FILE = "/var/log/passible.log";
 const char *DEFAULT_CONFIG_FILE = "/etc/passible/conf.yml";
-
-passible_log_level get_log_level(char *level) {
-  if (strcmp(level, "error") == 0) {
-    return PASSIBLE_LOG_LEVEL_ERROR;
-  } else if (strcmp(level, "warning") == 0) {
-    return PASSIBLE_LOG_LEVEL_WARNING;
-  } else if (strcmp(level, "info") == 0) {
-    return PASSIBLE_LOG_LEVEL_INFO;
-  } else if (strcmp(level, "debug") == 0) {
-    return PASSIBLE_LOG_LEVEL_DEBUG;
-  }
-  int num = atoi(level);
-  switch (num) {
-  case 3:
-    return PASSIBLE_LOG_LEVEL_DEBUG;
-  case 2:
-    return PASSIBLE_LOG_LEVEL_INFO;
-  case 1:
-    return PASSIBLE_LOG_LEVEL_WARNING;
-  default:
-    return PASSIBLE_LOG_LEVEL_ERROR;
-  }
-}
 
 int config_load(const char *path, passible_config *out) {
   FILE *fh = fopen(path, "r");

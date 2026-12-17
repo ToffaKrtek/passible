@@ -1,6 +1,7 @@
-#include "bpf/event.h"
+#include "types.h"
 #include "logging.h"
 #include "comm.h"
+#include "bpf/event.h"
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -46,12 +47,12 @@ static const char *proto_name(unsigned short p) {
 
 int handle_event(void *ctx, void *data, size_t data_sz) {
   if (!data || data_sz < sizeof(struct passible_event)) {
-    logging_alert("{\"error\":\"invalid data_sz\"}");
+    logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"invalid data_sz\"}");
     return -1;
   }
   const struct passible_event *e = (const struct passible_event *)data;
   if (e->payload_len > MAX_PAYLOAD) {
-    logging_alert("{\"error\":\"invalid payload_len\"}");
+    logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"invalid payload_len\"}");
     return -1;
   }
   /** сборка JSONL **/
@@ -78,7 +79,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    (unsigned)e->proto, proto_name(e->proto),
                    ip, (unsigned)ntohs(e->dst_port), e->bytes);
   if (n < 0 || (size_t)n >= sizeof(jsonl)) {
-    logging_alert("{\"error\":\"json buffer overflow\"}");
+    logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"json buffer overflow\"}");
     return -1;
   }
   /** сборка JSONL **/
@@ -86,6 +87,6 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
   if (!proc_filter(e)) return 0;
   detector(jsonl);
 
-  logging_alert(jsonl);
+  logging_alert(PASSIBLE_LOG_LEVEL_INFO, jsonl);
   return 0;
 }
