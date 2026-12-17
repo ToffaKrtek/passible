@@ -70,7 +70,7 @@ int main(int argc, char *argv[]) {
   // print_config(&conf);
   // config_free(&conf);
   // TODO:: init loger (open file/join to journald)
-  logging_init(config_path, log_path); // TEST
+  logging_init(&conf, log_path); // TEST
   // logging_alert("{\"test\" : true}");     // TEST
 
 

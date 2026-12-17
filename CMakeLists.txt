@@ -9,6 +9,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -g -O2")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(libbpf REQUIRED IMPORTED_TARGET libbpf)
 pkg_check_modules(libyaml REQUIRED IMPORTED_TARGET yaml-0.1)
+pkg_check_modules(SYSTEMD IMPORTED_TARGET libsystemd)
 
 set(BPF_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/bpf/passible.bpf.c)
 set(BPF_OBJ ${CMAKE_CURRENT_BINARY_DIR}/passible.bpf.o)
@@ -28,10 +29,22 @@ add_executable(passible
   src/logging.c
   src/comm.c
   src/log_level.c
+  src/journal.c
 )
 
 target_include_directories(passible PRIVATE src)
-target_link_libraries(passible PkgConfig::libbpf PkgConfig::libyaml)
+target_link_libraries(passible PRIVATE PkgConfig::libbpf PkgConfig::libyaml)
 
+if(SYSTEMD_FOUND)
+  target_compile_definitions(passible PRIVATE HAVE_SYSTEMD)
+  target_link_libraries(passible PRIVATE PkgConfig::SYSTEMD)
+  message(STATUS "passible: building with systemd/journald support")
+else()
+  message(STATUS "passible: libsystemd not found — journald backend disabled")
+endif()
+
+# --- чтобы BPF_OBJ реально собирался и клался рядом с бинарём ---
+add_dependencies(passible passible_bpf)
+add_custom_target(passible_bpf ALL DEPENDS ${BPF_OBJ})
 #install(TARGETS passible DESTINATION bin)
 #install(FILES etc/passible/conf.yml DESTINATION etc/passible)

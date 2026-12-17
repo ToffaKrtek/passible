@@ -109,17 +109,31 @@ run: build
 
 # ===== проверка =====
 check:
-	@echo "==> Синтаксическая проверка модулей (gnu11)"
+	@echo "==> Синтаксическая проверка (gnu11)"
 	@fail=0; \
-	for f in src/config.c src/logging.c src/event_handler.c; do \
-	  printf "  %-24s " "$$f"; \
+	for f in src/*.c; do \
+	  printf "  %-28s " "$$f"; \
 	  if clang -fsyntax-only -std=gnu11 -Wall -Wextra -Isrc \
-	           `pkg-config --cflags yaml-0.1` "$$f" 2>/tmp/_passible_err.txt; then \
+	           `pkg-config --cflags yaml-0.1 libbpf` \
+	           "$$f" 2>/tmp/_passible_err.txt; then \
 	    echo "OK"; \
 	  else \
 	    echo "ОШИБКИ"; head -5 /tmp/_passible_err.txt; fail=1; \
 	  fi; \
 	done; \
+	if pkg-config --exists libsystemd; then \
+	  echo; echo "==> journal.c с -DHAVE_SYSTEMD"; \
+	  printf "  %-28s " "src/journal.c"; \
+	  if clang -fsyntax-only -std=gnu11 -Wall -Wextra -Isrc \
+	           -DHAVE_SYSTEMD `pkg-config --cflags libsystemd` \
+	           src/journal.c 2>/tmp/_passible_err.txt; then \
+	    echo "OK"; \
+	  else \
+	    echo "ОШИБКИ"; head -5 /tmp/_passible_err.txt; fail=1; \
+	  fi; \
+	else \
+	  echo; echo "==> libsystemd не найден — ветка HAVE_SYSTEMD не проверяется"; \
+	fi; \
 	rm -f /tmp/_passible_err.txt; \
 	exit $$fail
 
@@ -157,7 +171,7 @@ deps:
 ifeq ($(DISTRO),arch)
 	@echo "# Arch / Omarchy:"
 	@echo "sudo pacman -S --needed clang llvm cmake make pkg-config \\"
-	@echo "  libbpf libyaml bpf jq"
+	@echo "  libbpf libyaml bpf jq systemd"
 	@echo ""
 	@echo "# bpf даёт /usr/bin/bpftool (пакета 'bpftool' в Arch нет)"
 else ifeq ($(DISTRO),debian)
@@ -165,7 +179,7 @@ else ifeq ($(DISTRO),debian)
 	@echo "sudo apt-get update"
 	@echo "sudo apt-get install --no-install-recommends \\"
 	@echo "  clang llvm cmake make pkg-config libbpf-dev libyaml-dev \\"
-	@echo "  bpftool jq"
+	@echo "  bpftool jq libsystemd-dev"
 	@echo ""
 	@echo "# Ubuntu 22.04 и старше: отдельного пакета bpftool нет, используйте"
 	@echo "#   sudo apt-get install linux-tools-common linux-tools-\$$(uname -r)"
@@ -174,11 +188,11 @@ else ifeq ($(DISTRO),fedora)
 	@echo "# Fedora / RHEL 9+:"
 	@echo "sudo dnf install --assumeyes \\"
 	@echo "  clang llvm cmake make pkg-config libbpf-devel libyaml-devel \\"
-	@echo "  bpftool jq"
+	@echo "  bpftool jq systemd-devel"
 else ifeq ($(DISTRO),alpine)
 	@echo "# Alpine:"
 	@echo "sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev \\"
-	@echo "  bpftool jq"
+	@echo "  bpftool jq systemd-dev"
 else
 	@echo "# Неизвестный дистрибутив."
 	@echo "# Требуются: clang, llvm, cmake, make, pkg-config, libbpf (>=0.6),"
@@ -209,16 +223,16 @@ help:
 deps-install:
 	@echo "==> Установка зависимостей для $(DISTRO) ($(UNAME_M)) (sudo)"
 ifeq ($(DISTRO),arch)
-	sudo pacman -S --needed clang llvm cmake make pkg-config libbpf libyaml bpf jq
+	sudo pacman -S --needed clang llvm cmake make pkg-config libbpf libyaml bpf jq systemd
 else ifeq ($(DISTRO),debian)
 	sudo apt-get update
-	sudo apt-get install --no-install-recommends clang llvm cmake make pkg-config libbpf-dev libyaml-dev bpftool jq
+	sudo apt-get install --no-install-recommends clang llvm cmake make pkg-config libbpf-dev libyaml-dev bpftool jq libsystemd-dev
 else ifeq ($(DISTRO),fedora)
-	sudo dnf install --assumeyes clang llvm cmake make pkg-config libbpf-devel libyaml-devel bpftool jq
+	sudo dnf install --assumeyes clang llvm cmake make pkg-config libbpf-devel libyaml-devel bpftool jq systemd-devel
 else ifeq ($(DISTRO),alpine)
-	sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev bpftool jq
+	sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev bpftool jq systemd-dev
 else
 	@echo "Неизвестный дистрибутив. Установите вручную:"
-	@echo "  clang, llvm, cmake, make, pkg-config, libbpf (>=0.6), libyaml, bpftool, jq"
+	@echo "  clang, llvm, cmake, make, pkg-config, libbpf (>=0.6), libyaml, bpftool, jq, systemd"
 endif
 	@echo "✅ Готово"

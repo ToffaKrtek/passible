@@ -1,6 +1,7 @@
 #include "config.h"
 #include "types.h"
 #include "log_level.h"
+#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,26 @@
 
 const char *DEFAULT_LOG_FILE = "/var/log/passible.log";
 const char *DEFAULT_CONFIG_FILE = "/etc/passible/conf.yml";
+
+static int get_log_target(char *target) {
+  if (!target) return PASSIBLE_LOG_STDERR;
+  if (strcmp(target, "stderr") == 0) return PASSIBLE_LOG_STDERR;
+  if (strcmp(target, "file") == 0) return PASSIBLE_LOG_FILE;
+  if (strcmp(target, "journald") == 0) return PASSIBLE_LOG_JOURNALD;
+
+  char *end = NULL;
+  errno = 0;
+  long num = strtol(target, &end, 10);
+  if (errno == 0 && end != target && *end == '\0') {
+    switch (num) {
+      case 3: return PASSIBLE_LOG_NULL;
+      case 2: return PASSIBLE_LOG_STDERR;
+      case 1: return PASSIBLE_LOG_JOURNALD;
+      case 0: return PASSIBLE_LOG_FILE;
+    }
+  }
+  return PASSIBLE_LOG_STDERR;
+}
 
 int config_load(const char *path, passible_config *out) {
   FILE *fh = fopen(path, "r");
@@ -37,6 +58,7 @@ int config_load(const char *path, passible_config *out) {
   memset(out, 0, sizeof(*out));
   out->log_file = strdup(DEFAULT_LOG_FILE);
   out->log_level = PASSIBLE_LOG_LEVEL_ERROR;
+  out->log_target = PASSIBLE_LOG_STDERR;
   out->network.ignore_localhost = 1;
   out->network.ignore_private_networks = 1;
   out->detection.min_heartbeat_interval_sec = 20;
@@ -239,6 +261,12 @@ int config_load(const char *path, passible_config *out) {
           if (value_node->data.scalar.value) {
             out->log_level =
                 get_log_level((char *)value_node->data.scalar.value);
+          }
+        } else if (strcmp((char *)key_node->data.scalar.value, "log_target") ==
+                   0) {
+          if (value_node->data.scalar.value) {
+            out->log_target =
+                get_log_target((char *)value_node->data.scalar.value);
           }
         }
       }
