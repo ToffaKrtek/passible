@@ -78,7 +78,7 @@ int netfilter_init(passible_config *conf) {
 
 
   size_t n = conf->network.ignore_destinations_len;
-  size_t capacity = n + (conf->network.ignore_localhost ? 1 : 0); //4 если все приватные сети
+  size_t capacity = n + (conf->network.ignore_localhost ? 2 : 0) + (conf->network.ignore_private_networks ? 6 : 0);
   if (capacity == 0) return EXIT_OK;
   rules = calloc(capacity, sizeof(*rules));
   if (!rules) return EXIT_WITH_ERROR;
@@ -94,18 +94,25 @@ int netfilter_init(passible_config *conf) {
     }
     rules_len++;
   }
+  int err = 0;
   if (conf->network.ignore_localhost) {
-    int err_1 = parse_cidr("127.0.0.0/8", &rules[rules_len++]);
-    // err_1 += parse_cidr("10.0.0.0/8", &rules[rules_len++]);
-    // err_1 += parse_cidr("172.16.0.0/12", &rules[rules_len++]);
-    // err_1 += parse_cidr("192.168.0.0/16", &rules[rules_len++]);
-    if (err_1 != 0) {
+    err += parse_cidr("127.0.0.0/8", &rules[rules_len++]);
+    err += parse_cidr("::1", &rules[rules_len++]);
+  }
+  if (conf->network.ignore_private_networks) {
+    err += parse_cidr("10.0.0.0/8", &rules[rules_len++]);
+    err += parse_cidr("172.16.0.0/12", &rules[rules_len++]);
+    err += parse_cidr("192.168.0.0/16", &rules[rules_len++]);
+    err += parse_cidr("169.254.0.0/16", &rules[rules_len++]);
+    err += parse_cidr("fe80::/10", &rules[rules_len++]);
+    err += parse_cidr(" fc00::/7", &rules[rules_len++]);
+  }
+    if (err != 0) {
       free(rules);
       rules = NULL;
       rules_len = 0;
       return EXIT_WITH_ERROR;
     }
-  }
   return EXIT_OK;
 }
 
