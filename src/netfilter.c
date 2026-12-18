@@ -31,7 +31,7 @@ static int parse_cidr(const char *s, cidr_t *out) {
   size_t alen = (size_t)(slash - s);
   if (alen >= sizeof(addr))
     return EXIT_WITH_ERROR;
-  memccpy(addr, s, alen, INET6_ADDRSTRLEN);
+  memcpy(addr, s, alen);
   addr[alen] = '\0';
   char *end = NULL;
   errno = 0;
@@ -76,9 +76,12 @@ int netfilter_init(passible_config *conf) {
   if (!conf) return EXIT_WITH_ERROR;;
   if (rules) return EXIT_WITH_ERROR;
 
+
   size_t n = conf->network.ignore_destinations_len;
-  if (n == 0) return EXIT_OK;
-  rules = calloc(n, sizeof(*rules));
+  size_t capacity = n + (conf->network.ignore_localhost ? 1 : 0); //4 если все приватные сети
+  if (capacity == 0) return EXIT_OK;
+  rules = calloc(capacity, sizeof(*rules));
+  if (!rules) return EXIT_WITH_ERROR;
   rules_len = 0;
   for (size_t i = 0; i < n; i++) {
     const char *s = conf->network.ignore_destinations[i];
@@ -90,6 +93,18 @@ int netfilter_init(passible_config *conf) {
       return EXIT_WITH_ERROR;
     }
     rules_len++;
+  }
+  if (conf->network.ignore_localhost) {
+    int err_1 = parse_cidr("127.0.0.0/8", &rules[rules_len++]);
+    // err_1 += parse_cidr("10.0.0.0/8", &rules[rules_len++]);
+    // err_1 += parse_cidr("172.16.0.0/12", &rules[rules_len++]);
+    // err_1 += parse_cidr("192.168.0.0/16", &rules[rules_len++]);
+    if (err_1 != 0) {
+      free(rules);
+      rules = NULL;
+      rules_len = 0;
+      return EXIT_WITH_ERROR;
+    }
   }
   return EXIT_OK;
 }
