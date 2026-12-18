@@ -78,7 +78,11 @@ int netfilter_init(passible_config *conf) {
 
 
   size_t n = conf->network.ignore_destinations_len;
-  size_t capacity = n + (conf->network.ignore_localhost ? 2 : 0) + (conf->network.ignore_private_networks ? 6 : 0);
+  size_t localhost_n = conf->network.ignore_localhost ? 2 : 0;
+  size_t private_netw_n = conf->network.ignore_private_networks ? 6 : 0;
+  size_t pub_dns_n = conf->network.ignore_public_dns ? 3 : 0;
+
+  size_t capacity = n + localhost_n + private_netw_n + pub_dns_n;
   if (capacity == 0) return EXIT_OK;
   rules = calloc(capacity, sizeof(*rules));
   if (!rules) return EXIT_WITH_ERROR;
@@ -107,18 +111,23 @@ int netfilter_init(passible_config *conf) {
     err += parse_cidr("fe80::/10", &rules[rules_len++]);
     err += parse_cidr(" fc00::/7", &rules[rules_len++]);
   }
-    if (err != 0) {
-      free(rules);
-      rules = NULL;
-      rules_len = 0;
-      return EXIT_WITH_ERROR;
-    }
+  if (conf->network.ignore_public_dns) {
+    err += parse_cidr("8.8.8.8/32", &rules[rules_len++]);
+    err += parse_cidr("1.1.1.1/32", &rules[rules_len++]);
+    err += parse_cidr("9.9.9.9/32", &rules[rules_len++]);
+  }
+  if (err != 0) {
+    free(rules);
+    rules = NULL;
+    rules_len = 0;
+    return EXIT_WITH_ERROR;
+  }
   return EXIT_OK;
 }
 
-
 int netfilter_filter(const struct passible_event *e) {
-  if (!e || !rules) return 1;
+  if (!e || !rules)
+    return 1;
   for (size_t i = 0; i < rules_len; i++) {
     if (rules[i].family == AF_INET && match_v4(e->dst_ip4, &rules[i]))
       return 0;
