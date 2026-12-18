@@ -31,6 +31,7 @@ add_executable(passible
   src/log_level.c
   src/journal.c
   src/netfilter.c
+  src/detector.c
 )
 
 target_include_directories(passible PRIVATE src)

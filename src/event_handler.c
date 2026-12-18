@@ -1,6 +1,7 @@
 #include "types.h"
 #include "logging.h"
 #include "netfilter.h"
+#include "detector.h"
 #include "comm.h"
 #include "bpf/event.h"
 #include <netinet/in.h>
@@ -13,7 +14,7 @@
 static int net_filter(const struct passible_event *e) { return netfilter_filter(e); }
 /** заглушки **/
 static int proc_filter(const struct passible_event *e) { (void)e; return 1;}
-static int detector(const char *jsonl_line) { (void)jsonl_line; return 0;;}
+static int detector(const struct passible_event *e) { return detector_scan(e);}
 /** заглушки **/
 
 static void json_escape(char *dst, size_t dst_sz, const char *src, size_t src_len) {
@@ -49,12 +50,12 @@ static const char *proto_name(unsigned short p) {
 int handle_event(void *ctx, void *data, size_t data_sz) {
   if (!data || data_sz < sizeof(struct passible_event)) {
     logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"invalid data_sz\"}");
-    return -1;
+    return EXIT_WITH_ERROR;
   }
   const struct passible_event *e = (const struct passible_event *)data;
   if (e->payload_len > MAX_PAYLOAD) {
     logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"invalid payload_len\"}");
-    return -1;
+    return EXIT_WITH_ERROR;
   }
   /** сборка JSONL **/
   char ip[INET_ADDRSTRLEN] = "0.0.0.0";
@@ -81,22 +82,22 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    ip, (unsigned)ntohs(e->dst_port), e->bytes);
   if (n < 0 || (size_t)n >= sizeof(jsonl)) {
     logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"json buffer overflow\"}");
-    return -1;
+    return EXIT_WITH_ERROR;
   }
   /** сборка JSONL **/
   if (!net_filter(e)) {
     logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by net_filter\"}");
-    return 0;
+    return EXIT_OK;
   }
   if (!proc_filter(e)) {
     logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by proc_filter\"}");
-    return 0;
+    return EXIT_OK;
   }
-  if (detector(jsonl)) {
-    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by detector\"}");
-    return 0;
-  };
+  if (detector(e)) {
+    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event was detected\"}");
+  }else {
+    logging_alert(PASSIBLE_LOG_LEVEL_INFO, jsonl);
+  }
 
-  logging_alert(PASSIBLE_LOG_LEVEL_INFO, jsonl);
-  return 0;
+  return EXIT_OK;
 }

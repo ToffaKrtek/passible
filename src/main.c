@@ -2,6 +2,7 @@
 #include "config.h"
 #include "logging.h"
 #include "netfilter.h"
+#include "detector.h"
 #include "types.h"
 #include <getopt.h>
 #include <stdio.h>
@@ -75,6 +76,10 @@ int main(int argc, char *argv[]) {
   logging_init(&conf, log_path); // TEST
   // logging_alert("{\"test\" : true}");     // TEST
   err = netfilter_init(&conf);
+  if (err) {
+    return EXIT_FAIL;
+  }
+  err = detector_init();
   if (err) {
     return EXIT_FAIL;
   }
