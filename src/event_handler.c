@@ -84,9 +84,18 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
     return -1;
   }
   /** сборка JSONL **/
-  if (!net_filter(e)) return 0;
-  if (!proc_filter(e)) return 0;
-  detector(jsonl);
+  if (!net_filter(e)) {
+    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by net_filter\"}");
+    return 0;
+  }
+  if (!proc_filter(e)) {
+    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by proc_filter\"}");
+    return 0;
+  }
+  if (detector(jsonl)) {
+    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by detector\"}");
+    return 0;
+  };
 
   logging_alert(PASSIBLE_LOG_LEVEL_INFO, jsonl);
   return 0;
