@@ -1,48 +1,85 @@
-#include "types.h"
+#include "bpf/event.h"
+#include "comm.h"
+#include "detector.h"
 #include "logging.h"
 #include "netfilter.h"
 #include "procfilter.h"
-#include "detector.h"
-#include "comm.h"
-#include "bpf/event.h"
+#include "types.h"
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdio.h>
-#include <arpa/inet.h>
 #include <string.h>
 #include <sys/socket.h>
 
-static int net_filter(const struct passible_event *e) { return netfilter_filter(e); }
-static int proc_filter(const struct passible_event *e) { return procfilter_filter(e); }
-static int detector(const struct passible_event *e) { return detector_scan(e);}
+static int net_filter(const struct passible_event *e) {
+  return netfilter_filter(e);
+}
+static int proc_filter(const struct passible_event *e) {
+  return procfilter_filter(e);
+}
+static int detector(const struct passible_event *e) { return detector_scan(e); }
 
-static void json_escape(char *dst, size_t dst_sz, const char *src, size_t src_len) {
+static void json_escape(char *dst, size_t dst_sz, const char *src,
+                        size_t src_len) {
   size_t o = 0;
   for (size_t i = 0; i < src_len && src[i] && o + 1 < dst_sz; i++) {
     unsigned char c = (unsigned char)src[i];
     switch (c) {
-      case '"': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='"'; } break;
-      case '\\': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='\\'; } break;
-      case '\n': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='n'; } break;
-      case '\r': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='r'; } break;
-      case '\t': if (o+2 < dst_sz) { dst[o++]='\\'; dst[o++]='t'; } break;
-      default:
-        if (c < 0x20) {
-          if (o + 5 < dst_sz) o += snprintf(dst + 0, dst_sz - o, "\\u%04x", c);
-        }else {
-          dst[o++] = (char)c;
-        }
+    case '"':
+      if (o + 2 < dst_sz) {
+        dst[o++] = '\\';
+        dst[o++] = '"';
+      }
+      break;
+    case '\\':
+      if (o + 2 < dst_sz) {
+        dst[o++] = '\\';
+        dst[o++] = '\\';
+      }
+      break;
+    case '\n':
+      if (o + 2 < dst_sz) {
+        dst[o++] = '\\';
+        dst[o++] = 'n';
+      }
+      break;
+    case '\r':
+      if (o + 2 < dst_sz) {
+        dst[o++] = '\\';
+        dst[o++] = 'r';
+      }
+      break;
+    case '\t':
+      if (o + 2 < dst_sz) {
+        dst[o++] = '\\';
+        dst[o++] = 't';
+      }
+      break;
+    default:
+      if (c < 0x20) {
+        if (o + 5 < dst_sz)
+          o += snprintf(dst + 0, dst_sz - o, "\\u%04x", c);
+      } else {
+        dst[o++] = (char)c;
+      }
     }
   }
-  if (o < dst_sz) dst[o] = '\0';
+  if (o < dst_sz)
+    dst[o] = '\0';
 }
 
 static const char *proto_name(unsigned short p) {
   switch (p) {
-    case 6: return "tcp";
-    case 17: return "udp";;
-    case 1: return "icmp";
-    default: return "other";
+  case 6:
+    return "tcp";
+  case 17:
+    return "udp";
+    ;
+  case 1:
+    return "icmp";
+  default:
+    return "other";
   }
 }
 
@@ -53,50 +90,62 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
   }
   const struct passible_event *e = (const struct passible_event *)data;
   if (e->payload_len > MAX_PAYLOAD) {
-    logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"invalid payload_len\"}");
+    logging_alert(PASSIBLE_LOG_LEVEL_ERROR,
+                  "{\"error\":\"invalid payload_len\"}");
     return EXIT_WITH_ERROR;
   }
   /** сборка JSONL **/
   char ip[INET_ADDRSTRLEN] = "0.0.0.0";
-  struct in_addr in = {.s_addr = e->dst_ip4 };
-  if ( !inet_ntop(AF_INET, &in, ip, sizeof(ip))) {
+  struct in_addr in = {.s_addr = e->dst_ip4};
+  if (!inet_ntop(AF_INET, &in, ip, sizeof(ip))) {
     strncpy(ip, "0.0.0.0", sizeof(ip));
   }
   char raw_comm[TASK_COMM_LEN];
   char comm[64];
-  if (resolve_proc_name(e->pid, raw_comm, sizeof(raw_comm)) == 0){
+  if (resolve_proc_name(e->pid, raw_comm, sizeof(raw_comm)) == 0) {
     size_t comm_len = strnlen(raw_comm, TASK_COMM_LEN);
     json_escape(comm, sizeof(comm), raw_comm, comm_len);
-  }else {
+  } else {
     size_t comm_len = strnlen(e->comm, TASK_COMM_LEN);
     json_escape(comm, sizeof(comm), e->comm, comm_len);
   }
 
   char jsonl[512];
-  int n = snprintf(jsonl, sizeof(jsonl), 
-                   "{\"ts\":%llu,\"pid\":%u,\"comm\":\"%s\",\"uid\":%u, \"proto\":%u,\"proto_name\":\"%s\",\"dst_ip\":\"%s\",\"dst_port\":%u,\"bytes\":%u}\n",
-                   (unsigned long long)e->timestamp_ns,
-                   e->pid, comm, e->uid,
-                   (unsigned)e->proto, proto_name(e->proto),
-                   ip, (unsigned)ntohs(e->dst_port), e->bytes);
+  int n = snprintf(jsonl, sizeof(jsonl),
+                   "{\"ts\":%llu,\"pid\":%u,\"comm\":\"%s\",\"uid\":%u, "
+                   "\"proto\":%u,\"proto_name\":\"%s\",\"dst_ip\":\"%s\",\"dst_"
+                   "port\":%u,\"bytes\":%u}\n",
+                   (unsigned long long)e->timestamp_ns, e->pid, comm, e->uid,
+                   (unsigned)e->proto, proto_name(e->proto), ip,
+                   (unsigned)ntohs(e->dst_port), e->bytes);
   if (n < 0 || (size_t)n >= sizeof(jsonl)) {
-    logging_alert(PASSIBLE_LOG_LEVEL_ERROR, "{\"error\":\"json buffer overflow\"}");
+    logging_alert(PASSIBLE_LOG_LEVEL_ERROR,
+                  "{\"error\":\"json buffer overflow\"}");
     return EXIT_WITH_ERROR;
   }
   /** сборка JSONL **/
   if (!net_filter(e)) {
-    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by net_filter\"}");
+    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG,
+                  "{\"msg\":\"event ignore by net_filter\"}");
     return EXIT_OK;
   }
   if (!proc_filter(e)) {
-    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event ignore by proc_filter\"}");
+    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG,
+                  "{\"msg\":\"event ignore by proc_filter\"}");
     return EXIT_OK;
   }
   if (detector(e)) {
-    logging_alert(PASSIBLE_LOG_LEVEL_DEBUG, "{\"msg\":\"event was detected\"}");
-  }else {
-    logging_alert(PASSIBLE_LOG_LEVEL_INFO, jsonl);
+    char aler_jsonl[512];
+    int an =
+        snprintf(aler_jsonl, sizeof(aler_jsonl),
+                 "{\"type\":\"suspicious_port\",\"rule\":\"suspicious_port\","
+                 "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                 "\"comm\":\"%s\",\"pid\":%u}\n",
+                 ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
+    if (an > 0 && (size_t)an < sizeof(aler_jsonl))
+      logging_alert(PASSIBLE_LOG_LEVEL_WARNING, aler_jsonl);
   }
+  logging_alert(PASSIBLE_LOG_LEVEL_INFO, jsonl);
 
   return EXIT_OK;
 }

@@ -84,7 +84,7 @@ int main(int argc, char *argv[]) {
   if (err) {
     return EXIT_FAIL;
   }
-  err = detector_init();
+  err = detector_init(&conf);
   if (err) {
     return EXIT_FAIL;
   }

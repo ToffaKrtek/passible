@@ -1,10 +1,11 @@
+#include <netinet/in.h>
 #define _POSIX_C_SOURCE 200809L
 #include "detector.h"
-#include "types.h"
 #include "bpf/event.h"
+#include "types.h"
 #include <stddef.h>
-#include <stdlib.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -37,6 +38,9 @@ typedef struct {
 static conn_entry_t *table = NULL;
 static size_t active_entries = 0;
 
+static int *suspicious_ports;
+static size_t suspicious_ports_len;
+
 static uint64_t hash_key(const conn_key_t *k) {
   uint64_t h = 14695981039346656037ULL;
   for (size_t i = 0; k->comm[i] != '\0' && i < COMM_MAX_LEN; i++) {
@@ -53,22 +57,22 @@ static uint64_t hash_key(const conn_key_t *k) {
 }
 
 static int keys_equeal(const conn_key_t *a, const conn_key_t *b) {
-  return a->pid == b->pid
-    && a->dst_ip == b->dst_ip
-    && a->dst_port == b->dst_port
-    && strncmp(a->comm, b->comm, COMM_MAX_LEN) == 0;
+  return a->pid == b->pid && a->dst_ip == b->dst_ip &&
+         a->dst_port == b->dst_port &&
+         strncmp(a->comm, b->comm, COMM_MAX_LEN) == 0;
 }
 
 static void evict_stale_or_oldest(time_t now) {
   size_t oldest_idx = TABLE_CAPACITY;
   time_t oldest_time = now;
   for (size_t i = 0; i < TABLE_CAPACITY; i++) {
-    if (!table[i].in_use) continue;
+    if (!table[i].in_use)
+      continue;
     if (now - table[i].last_seen >= ENTRY_TTL_SEC) {
       table[i].in_use = 0;
       table[i].deleted = 1;
       active_entries--;
-    }else if (table[i].last_seen <= oldest_time) {
+    } else if (table[i].last_seen <= oldest_time) {
       oldest_time = table[i].last_seen;
       oldest_idx = i;
     }
@@ -90,7 +94,7 @@ static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now) {
       if (keys_equeal(&table[idx].key, key)) {
         return &table[idx];
       }
-    }else {
+    } else {
       if (table[idx].deleted && first_deleted == TABLE_CAPACITY) {
         first_deleted = idx;
       }
@@ -117,17 +121,43 @@ static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now) {
   return NULL;
 }
 
-int detector_init(void) {
-  if (table) return EXIT_WITH_ERROR;
+int detector_init(passible_config *conf) {
+  if (table)
+    return EXIT_WITH_ERROR;
   table = calloc(TABLE_CAPACITY, sizeof(conn_entry_t));
-  if (!table) return EXIT_WITH_ERROR;
+  if (!table)
+    return EXIT_WITH_ERROR;
   active_entries = 0;
+
+  if (conf->detection.suspicious_ports_len > 0 &&
+      conf->detection.suspicious_ports) {
+    suspicious_ports_len = conf->detection.suspicious_ports_len;
+    suspicious_ports = calloc(suspicious_ports_len, sizeof(*suspicious_ports));
+    for (size_t i = 0; i < suspicious_ports_len; i++) {
+      suspicious_ports[i] = conf->detection.suspicious_ports[i];
+    }
+  }
   return EXIT_OK;
 }
 
+static int is_port_suspicious(unsigned short port) {
+  for (size_t i = 0; i < suspicious_ports_len; i++) {
+    if (suspicious_ports[i] == port)
+      return 1;
+  }
+  return 0;
+}
+
+static int run_detectors(const struct passible_event *e) {
+  uint16_t port = ntohs(e->dst_port);
+  return is_port_suspicious(port);
+}
+
 int detector_scan(const struct passible_event *e) {
-  if (!e) return 0;
-  conn_key_t key = {.pid = e->pid, .dst_ip = e->dst_ip4, .dst_port = e->dst_port};
+  if (!e)
+    return 0;
+  conn_key_t key = {
+      .pid = e->pid, .dst_ip = e->dst_ip4, .dst_port = e->dst_port};
   size_t src_len = strnlen(e->comm, TASK_COMM_LEN);
   size_t dst_len = COMM_MAX_LEN - 1;
   size_t n = (src_len < dst_len) ? src_len : dst_len;
@@ -137,7 +167,8 @@ int detector_scan(const struct passible_event *e) {
   uint32_t bytes = e->bytes;
   time_t now = time(NULL);
   conn_entry_t *entry = upsert_connection(&key, now);
-  if (!entry) return 0;
+  if (!entry)
+    return 0;
 
   entry->last_seen = now;
   entry->total_count++;
@@ -148,11 +179,18 @@ int detector_scan(const struct passible_event *e) {
   if (entry->window_count < WINDOW_SIZE) {
     entry->window_count++;
   }
-  return 0;
+  return run_detectors(e);
 }
 
 void detector_shutdown(void) {
-  free(table);
-  table = NULL;
+  if (table) {
+    free(table);
+    table = NULL;
+  }
+  if (suspicious_ports) {
+    free(suspicious_ports);
+    suspicious_ports = NULL;
+    suspicious_ports_len = 0;
+  }
   active_entries = 0;
 }
