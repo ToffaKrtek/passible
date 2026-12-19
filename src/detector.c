@@ -1,7 +1,7 @@
 #include <netinet/in.h>
 #define _POSIX_C_SOURCE 200809L
-#include "detector.h"
 #include "bpf/event.h"
+#include "detector.h"
 #include "types.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -9,6 +9,7 @@
 #include <string.h>
 #include <time.h>
 
+#define HEARTBEAT_COUNT_FOR_DETECT 3
 #define MAX_CONNECTIONS 64
 #define TABLE_CAPACITY (MAX_CONNECTIONS * 2)
 #define COMM_MAX_LEN 64
@@ -29,7 +30,7 @@ typedef struct {
   time_t last_seen;
   uint64_t total_count;
   uint64_t total_bytes;
-  time_t window_ts[WINDOW_SIZE];
+  uint64_t window_ts_ns[WINDOW_SIZE];
   uint32_t window_bytes[WINDOW_SIZE];
   size_t window_head;
   size_t window_count;
@@ -38,8 +39,12 @@ typedef struct {
 static conn_entry_t *table = NULL;
 static size_t active_entries = 0;
 
-static int *suspicious_ports;
-static size_t suspicious_ports_len;
+static uint16_t *suspicious_ports = NULL;
+static size_t suspicious_ports_len = 0;
+
+static long heartbeat_min_interval_sec = 15;
+static long hearbeat_jitter_pct = 20;
+static long hearbeat_min_repeats = 3;
 
 static uint64_t hash_key(const conn_key_t *k) {
   uint64_t h = 14695981039346656037ULL;
@@ -122,7 +127,7 @@ static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now) {
 }
 
 int detector_init(passible_config *conf) {
-  if (table)
+  if (!conf || table)
     return EXIT_WITH_ERROR;
   table = calloc(TABLE_CAPACITY, sizeof(conn_entry_t));
   if (!table)
@@ -137,10 +142,16 @@ int detector_init(passible_config *conf) {
       suspicious_ports[i] = conf->detection.suspicious_ports[i];
     }
   }
+  if (conf->detection.min_heartbeat_interval_sec > 0)
+    heartbeat_min_interval_sec = conf->detection.min_heartbeat_interval_sec;
+  if (conf->detection.heartbeat_jitter_pct > 0)
+    hearbeat_jitter_pct = conf->detection.heartbeat_jitter_pct;
+  if (conf->detection.heartbeat_min_repeats > 0)
+    hearbeat_min_repeats = conf->detection.heartbeat_min_repeats;
   return EXIT_OK;
 }
 
-static int is_port_suspicious(unsigned short port) {
+static int is_port_suspicious(uint16_t port) {
   for (size_t i = 0; i < suspicious_ports_len; i++) {
     if (suspicious_ports[i] == port)
       return 1;
@@ -148,14 +159,54 @@ static int is_port_suspicious(unsigned short port) {
   return 0;
 }
 
-static int run_detectors(const struct passible_event *e) {
-  uint16_t port = ntohs(e->dst_port);
-  return is_port_suspicious(port);
+static int detect_hearbeat(const conn_entry_t *entry, long *out_interval_sec,
+                           int *out_count) {
+  size_t n = entry->window_count;
+  if (n < 2)
+    return 0;
+  uint64_t ts[WINDOW_SIZE];
+  size_t start = (n < WINDOW_SIZE) ? 0 : entry->window_head;
+  for (size_t i = 0; i < n; i++) {
+    ts[i] = entry->window_ts_ns[(start + i) % WINDOW_SIZE];
+  }
+  uint64_t target_ns = (uint64_t)heartbeat_min_interval_sec * 1000000000ULL;
+  uint64_t jitter_ns = (target_ns * (uint64_t)hearbeat_jitter_pct) / 100;
+  uint64_t lo = (target_ns > jitter_ns) ? (target_ns - jitter_ns) : 0;
+  uint64_t hi = target_ns + jitter_ns;
+
+  int matches = 0;
+  uint64_t last_dt_ns = 0;
+
+  for (size_t i = 1; i < n; i++) {
+    if (ts[i] < ts[i - 1]) {
+      matches = 0;
+      continue;
+    }
+    uint64_t dt = ts[i] - ts[i - 1];
+    if (dt >= lo && dt <= hi) {
+      matches++;
+      last_dt_ns = dt;
+    } else {
+      matches = 0;
+    }
+  }
+  if ((long)matches >= hearbeat_min_repeats) {
+    if (out_interval_sec)
+      *out_interval_sec = (long)(last_dt_ns / 1000000000ULL);
+    if (out_count)
+      *out_count = matches;
+    return 1;
+  }
+  return 0;
 }
 
-int detector_scan(const struct passible_event *e) {
-  if (!e)
-    return 0;
+int detector_scan(const struct passible_event *e, detect_result_t *out) {
+  if (!e || !out)
+    return -1;
+  out->kind = DETECT_NONE;
+  out->observed_interval_sec = 0;
+  out->count = 0;
+
   conn_key_t key = {
       .pid = e->pid, .dst_ip = e->dst_ip4, .dst_port = e->dst_port};
   size_t src_len = strnlen(e->comm, TASK_COMM_LEN);
@@ -164,22 +215,30 @@ int detector_scan(const struct passible_event *e) {
   memcpy(key.comm, e->comm, n);
   key.comm[n] = '\0';
 
-  uint32_t bytes = e->bytes;
   time_t now = time(NULL);
   conn_entry_t *entry = upsert_connection(&key, now);
   if (!entry)
-    return 0;
+    return -1;
 
   entry->last_seen = now;
   entry->total_count++;
-  entry->total_bytes += bytes;
-  entry->window_ts[entry->window_head] = now;
-  entry->window_bytes[entry->window_head] = bytes;
+  entry->total_bytes += e->bytes;
+  entry->window_ts_ns[entry->window_head] = (uint64_t)e->timestamp_ns;
+  entry->window_bytes[entry->window_head] = e->bytes;
   entry->window_head = (entry->window_head + 1) % WINDOW_SIZE;
-  if (entry->window_count < WINDOW_SIZE) {
+  if (entry->window_count < WINDOW_SIZE)
     entry->window_count++;
+
+  uint16_t port = ntohs(e->dst_port);
+  if (is_port_suspicious(port)) {
+    out->kind = DETECT_SUSPICIOUS_PORT;
+    return 1;
   }
-  return run_detectors(e);
+  if (detect_hearbeat(entry, &out->observed_interval_sec, &out->count)) {
+    out->kind = DETECT_HEARTBEAT;
+    return 1;
+  }
+  return 0;
 }
 
 void detector_shutdown(void) {

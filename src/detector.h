@@ -1,6 +1,22 @@
+#ifndef PASSIBLE_DETECTOR_H
+#define PASSIBLE_DETECTOR_H
+
 #include "bpf/event.h"
 #include "types.h"
 
+typedef enum {
+  DETECT_NONE = 0,
+  DETECT_SUSPICIOUS_PORT,
+  DETECT_HEARTBEAT,
+} detect_kind_t;
+
+typedef struct {
+  detect_kind_t kind;
+  long observed_interval_sec;
+  int count;
+} detect_result_t;
+
 int detector_init(passible_config *conf);
-int detector_scan(const struct passible_event *e);
+int detector_scan(const struct passible_event *e, detect_result_t *out);
 void detector_shutdown(void);
+#endif // !PASSIBLE_DETECTOR_H

@@ -18,7 +18,9 @@ static int net_filter(const struct passible_event *e) {
 static int proc_filter(const struct passible_event *e) {
   return procfilter_filter(e);
 }
-static int detector(const struct passible_event *e) { return detector_scan(e); }
+static int detector(const struct passible_event *e, detect_result_t *out) {
+  return detector_scan(e, out);
+}
 
 static void json_escape(char *dst, size_t dst_sz, const char *src,
                         size_t src_len) {
@@ -134,14 +136,32 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                   "{\"msg\":\"event ignore by proc_filter\"}");
     return EXIT_OK;
   }
-  if (detector(e)) {
+
+  detect_result_t det;
+  int hit = detector(e, &det);
+  if (hit < 0) {
+    logging_alert(PASSIBLE_LOG_LEVEL_ERROR,
+                  "{\"error\":\"detector scan failed\"}");
+  } else if (hit > 0) {
     char aler_jsonl[512];
-    int an =
-        snprintf(aler_jsonl, sizeof(aler_jsonl),
-                 "{\"type\":\"suspicious_port\",\"rule\":\"suspicious_port\","
-                 "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
-                 "\"comm\":\"%s\",\"pid\":%u}\n",
-                 ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
+    int an = 0;
+    if (det.kind == DETECT_HEARTBEAT) {
+      an = snprintf(
+          aler_jsonl, sizeof(aler_jsonl),
+          "{\"type\":\"heartbeat\",\"rule\":\"heartbeat\","
+          "\"severity\":\"critical\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+          "\"comm\":\"%s\",\"pid\":%u,"
+          "\"observed_interval_sec\":%ld,\"count\":%d}\n",
+          ip, (unsigned)ntohs(e->dst_port), comm, e->pid,
+          det.observed_interval_sec, det.count);
+    } else if (det.kind == DETECT_SUSPICIOUS_PORT) {
+      an =
+          snprintf(aler_jsonl, sizeof(aler_jsonl),
+                   "{\"type\":\"suspicious_port\",\"rule\":\"suspicious_port\","
+                   "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                   "\"comm\":\"%s\",\"pid\":%u}\n",
+                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
+    }
     if (an > 0 && (size_t)an < sizeof(aler_jsonl))
       logging_alert(PASSIBLE_LOG_LEVEL_WARNING, aler_jsonl);
   }

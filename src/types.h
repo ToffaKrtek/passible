@@ -34,6 +34,8 @@ typedef struct {
   int *suspicious_ports;
   size_t suspicious_ports_len;
   int min_heartbeat_interval_sec;
+  int heartbeat_jitter_pct;
+  int heartbeat_min_repeats;
   int enable_entropy_check;
 } passible_detection_config;
 
