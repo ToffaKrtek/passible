@@ -1,6 +1,7 @@
 #include "types.h"
 #include "logging.h"
 #include "netfilter.h"
+#include "procfilter.h"
 #include "detector.h"
 #include "comm.h"
 #include "bpf/event.h"
@@ -12,10 +13,8 @@
 #include <sys/socket.h>
 
 static int net_filter(const struct passible_event *e) { return netfilter_filter(e); }
-/** заглушки **/
-static int proc_filter(const struct passible_event *e) { (void)e; return 1;}
+static int proc_filter(const struct passible_event *e) { return procfilter_filter(e); }
 static int detector(const struct passible_event *e) { return detector_scan(e);}
-/** заглушки **/
 
 static void json_escape(char *dst, size_t dst_sz, const char *src, size_t src_len) {
   size_t o = 0;

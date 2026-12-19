@@ -2,6 +2,7 @@
 #include "config.h"
 #include "logging.h"
 #include "netfilter.h"
+#include "procfilter.h"
 #include "detector.h"
 #include "types.h"
 #include <getopt.h>
@@ -79,6 +80,10 @@ int main(int argc, char *argv[]) {
   if (err) {
     return EXIT_FAIL;
   }
+  err = procfilter_init(&conf);
+  if (err) {
+    return EXIT_FAIL;
+  }
   err = detector_init();
   if (err) {
     return EXIT_FAIL;
@@ -103,6 +108,7 @@ int main(int argc, char *argv[]) {
   bpf_loader_destroy();
   logging_shutdown();
   netfilter_shutdown();
+  procfilter_shutdown();
   clean(&conf);
   return EXIT_OK;
 }
