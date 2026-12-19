@@ -32,6 +32,7 @@ add_executable(passible
   src/journal.c
   src/netfilter.c
   src/detector.c
+  src/procfilter.c
 )
 
 target_include_directories(passible PRIVATE src)
