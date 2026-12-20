@@ -18,6 +18,12 @@
 #define WINDOW_SIZE 16
 #define ENTRY_TTL_SEC 60
 
+static const uint16_t MINING_POOL_PORTS_DEFAULT[] = {
+  3333, 4444, 5555, 7777, 8008, 9999, 14444, 14433, 45700
+};
+#define MINING_POOL_PORTS_DEFAULT_LEN \
+  (sizeof(MINING_POOL_PORTS_DEFAULT)) / sizeof(MINING_POOL_PORTS_DEFAULT[0])
+
 typedef struct {
   char comm[COMM_MAX_LEN];
   uint32_t pid;
@@ -30,12 +36,18 @@ typedef struct {
   int deleted;
   conn_key_t key;
   time_t last_seen;
+  uint64_t first_seen_ns;
   uint64_t total_count;
   uint64_t total_bytes;
   uint64_t window_ts_ns[WINDOW_SIZE];
   uint32_t window_bytes[WINDOW_SIZE];
   size_t window_head;
   size_t window_count;
+
+  int long_lived_alerted;
+  int dns_tunnel_alerted;
+  uint64_t dns_window_start_ns;
+  uint32_t dns_window_count;
 } conn_entry_t;
 
 static conn_entry_t *table = NULL;
@@ -50,6 +62,18 @@ static long hearbeat_min_repeats = 3;
 
 static int enable_entropy_check = 0;
 static int max_entropy = 0;
+
+static int enable_mining_pool_check = 1;
+static uint16_t *mining_pool_ports = NULL;
+static size_t mining_pool_ports_len = 0;
+
+static int enable_long_lived_check = 0;
+static long long_lived_min_duration_sec = 300;
+static long long_lived_min_events = 10;
+
+static int enable_dns_tunneling_check = 0;
+static long dns_tunnel_min_queries = 50;
+static long dns_tunnel_window_sec = 60;
 
 static uint64_t hash_key(const conn_key_t *k) {
   uint64_t h = 14695981039346656037ULL;
@@ -94,7 +118,7 @@ static void evict_stale_or_oldest(time_t now) {
   }
 }
 
-static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now) {
+static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now, uint64_t now_ns) {
   uint64_t h = hash_key(key);
   size_t first_deleted = TABLE_CAPACITY;
 
@@ -124,6 +148,7 @@ static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now) {
       table[target].in_use = 1;
       table[target].key = *key;
       table[target].last_seen = now;
+      table[target].first_seen_ns = now_ns;
       active_entries++;
       return &table[target];
     }
@@ -161,10 +186,47 @@ int detector_init(passible_config *conf) {
         (conf->detection.max_entropy > 0) ? conf->detection.max_entropy : 8;
   }
 
+  enable_mining_pool_check = conf->detection.enable_mining_pool_check;
+  if (enable_mining_pool_check) {
+    if (conf->detection.mining_pool_ports_len > 0 
+        && conf->detection.mining_pool_ports) {
+      mining_pool_ports_len = conf->detection.mining_pool_ports_len;
+      mining_pool_ports = calloc(mining_pool_ports_len, sizeof(*mining_pool_ports));
+      if (!mining_pool_ports) return EXIT_WITH_ERROR;
+      for (size_t i = 0; i < mining_pool_ports_len; i++) {
+        mining_pool_ports[i] = (uint16_t)conf->detection.mining_pool_ports[i];
+      }
+    }else {
+      mining_pool_ports_len = MINING_POOL_PORTS_DEFAULT_LEN;
+      mining_pool_ports = calloc(mining_pool_ports_len, sizeof(*mining_pool_ports));
+      if (!mining_pool_ports) return EXIT_WITH_ERROR;
+      memcpy(mining_pool_ports, MINING_POOL_PORTS_DEFAULT, sizeof(MINING_POOL_PORTS_DEFAULT));
+    }
+  }
+
+  enable_long_lived_check = conf->detection.enable_long_lived_check;
+  if (conf->detection.long_lived_min_duration_sec > 0)
+    long_lived_min_duration_sec = conf->detection.long_lived_min_duration_sec;
+  if (conf->detection.long_lived_min_events > 0)
+    long_lived_min_events = conf->detection.long_lived_min_events;
+
+  enable_dns_tunneling_check = conf->detection.enable_dns_tunneling_check;
+  if (conf->detection.dns_tunnel_min_queries > 0)
+    dns_tunnel_min_queries = conf->detection.dns_tunnel_min_queries;
+  if (conf->detection.dns_tunnel_window_sec > 0)
+    dns_tunnel_window_sec = conf->detection.dns_tunnel_window_sec;
+
   return EXIT_OK;
 }
 
-static int entopy_check(const uint8_t *data, size_t len) {
+static int is_mining_pool_port(uint16_t port) {
+  for (size_t i = 0; i < mining_pool_ports_len; i++) {
+    if (mining_pool_ports[i] == port) return 1;
+  }
+  return 0;
+}
+
+static int entropy_check(const uint8_t *data, size_t len) {
   if (!data || len == 0)
     return 0;
 
@@ -238,6 +300,7 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
     return -1;
   out->kind = DETECT_NONE;
   out->observed_interval_sec = 0;
+  out->observed_duration_sec = 0;
   out->count = 0;
 
   conn_key_t key = {
@@ -249,7 +312,8 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
   key.comm[n] = '\0';
 
   time_t now = time(NULL);
-  conn_entry_t *entry = upsert_connection(&key, now);
+  uint64_t now_ns = (uint64_t)e->timestamp_ns;
+  conn_entry_t *entry = upsert_connection(&key, now, now_ns);
   if (!entry)
     return -1;
 
@@ -267,15 +331,50 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
     out->kind = DETECT_SUSPICIOUS_PORT;
     return 1;
   }
+  if (enable_mining_pool_check && is_mining_pool_port(port)) {
+    out->kind = DETECT_MINING_POOL_PORT;
+    return 1;
+  }
   if (detect_heartbeat(entry, &out->observed_interval_sec, &out->count)) {
     out->kind = DETECT_HEARTBEAT;
     return 1;
   }
 
+  if (enable_long_lived_check && !entry->long_lived_alerted) {
+    uint64_t duration_ns = (now_ns >= entry->first_seen_ns) ? 
+      now_ns - entry->first_seen_ns : 0;
+    uint64_t min_duration_ns = (uint64_t)long_lived_min_duration_sec * 1000000000ULL;
+    if (duration_ns >= min_duration_ns 
+        && entry->total_count >= (uint64_t)long_lived_min_events) {
+      entry->long_lived_alerted = 1;
+      out->kind = DETECT_LONG_LIVED;
+      out->observed_duration_sec = (long)(duration_ns / 1000000000ULL);
+      out->count = (int)entry->total_count;
+      return 1;
+    }
+  }
+
+  if (enable_dns_tunneling_check && port == 53 && !entry->dns_tunnel_alerted) {
+    uint64_t window_ns = (uint64_t)dns_tunnel_window_sec * 1000000000ULL;
+    if (entry->dns_window_start_ns == 0 
+        || now_ns - entry->dns_window_start_ns > window_ns) {
+      entry->dns_window_start_ns = now_ns;
+      entry->dns_window_count = 1;
+    }else {
+      entry->window_count++;
+    }
+    if (entry->dns_window_count >= (uint32_t)dns_tunnel_min_queries) {
+      entry->dns_tunnel_alerted = 1;
+      out->kind = DETECT_DNS_TUNNELING;
+      out->count = (int)entry->dns_window_count;
+      return 1;
+    }
+  }
+
   // TODO:: add payload_capture_enabled
   if (enable_entropy_check && e->payload_len > 0 &&
       e->payload_len <= MAX_PAYLOAD &&
-      entopy_check(e->payload, e->payload_len)) {
+      entropy_check(e->payload, e->payload_len)) {
     out->kind = DETECT_ENTROPY;
     return 1;
   }

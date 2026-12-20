@@ -168,6 +168,27 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
                    "\"comm\":\"%s\",\"pid\":%u,\"payload_len\":%u}\n",
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid, e->payload_len);
+    } else if (det.kind == DETECT_MINING_POOL_PORT) {
+      an =
+          snprintf(aler_jsonl, sizeof(aler_jsonl),
+                   "{\"type\":\"mining_pool_port\",\"rule\":\"mining_pool_port\","
+                   "\"severity\":\"critical\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                   "\"comm\":\"%s\",\"pid\":%u}\n",
+                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
+    } else if (det.kind == DETECT_LONG_LIVED) {
+      an =
+          snprintf(aler_jsonl, sizeof(aler_jsonl),
+                   "{\"type\":\"long_living_connection\",\"rule\":\"long_living_connection\","
+                   "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                   "\"comm\":\"%s\",\"pid\":%u,\"observed_duration_sec\":%ld,\"events\":%d}\n",
+                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid, det.observed_duration_sec, det.count);
+    } else if (det.kind == DETECT_DNS_TUNNELING) {
+      an =
+          snprintf(aler_jsonl, sizeof(aler_jsonl),
+                   "{\"type\":\"dns_tunneling\",\"rule\":\"dns_tunneling\","
+                   "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                   "\"comm\":\"%s\",\"pid\":%u,\"query_count\":%d}\n",
+                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid, det.count);
     }
     if (an > 0 && (size_t)an < sizeof(aler_jsonl))
       logging_alert(PASSIBLE_LOG_LEVEL_WARNING, aler_jsonl);

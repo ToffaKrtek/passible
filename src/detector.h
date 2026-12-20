@@ -9,11 +9,15 @@ typedef enum {
   DETECT_SUSPICIOUS_PORT,
   DETECT_HEARTBEAT,
   DETECT_ENTROPY,
+  DETECT_MINING_POOL_PORT,
+  DETECT_LONG_LIVED,
+  DETECT_DNS_TUNNELING,
 } detect_kind_t;
 
 typedef struct {
   detect_kind_t kind;
   long observed_interval_sec;
+  long observed_duration_sec;
   int count;
 } detect_result_t;
 
