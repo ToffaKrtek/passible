@@ -36,7 +36,7 @@ add_executable(passible
 )
 
 target_include_directories(passible PRIVATE src)
-target_link_libraries(passible PRIVATE PkgConfig::libbpf PkgConfig::libyaml)
+target_link_libraries(passible PRIVATE PkgConfig::libbpf PkgConfig::libyaml m)
 
 if(SYSTEMD_FOUND)
   target_compile_definitions(passible PRIVATE HAVE_SYSTEMD)

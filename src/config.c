@@ -207,9 +207,27 @@ int config_load(const char *path, passible_config *out) {
                       atoi((char *)detection_value_node->data.scalar.value);
                 }
               } else if (strcmp((char *)detection_key_node->data.scalar.value,
+                                "heartbeat_jitter_pct") == 0) {
+                if (detection_value_node->data.scalar.value) {
+                  out->detection.heartbeat_jitter_pct =
+                      atoi((char *)detection_value_node->data.scalar.value);
+                }
+              } else if (strcmp((char *)detection_key_node->data.scalar.value,
+                                "heartbeat_min_repeats") == 0) {
+                if (detection_value_node->data.scalar.value) {
+                  out->detection.heartbeat_min_repeats =
+                      atoi((char *)detection_value_node->data.scalar.value);
+                }
+              } else if (strcmp((char *)detection_key_node->data.scalar.value,
                                 "enable_entropy_check") == 0) {
                 if (detection_value_node->data.scalar.value) {
                   out->detection.enable_entropy_check =
+                      atoi((char *)detection_value_node->data.scalar.value);
+                }
+              } else if (strcmp((char *)detection_key_node->data.scalar.value,
+                                "max_entropy") == 0) {
+                if (detection_value_node->data.scalar.value) {
+                  out->detection.max_entropy =
                       atoi((char *)detection_value_node->data.scalar.value);
                 }
               }
@@ -304,8 +322,14 @@ void print_config(passible_config *conf) {
   fprintf(stderr, "Detection:\n");
   fprintf(stderr, "  Min heartbeat interval: %d(sec)\n",
           conf->detection.min_heartbeat_interval_sec);
+  fprintf(stderr, "  Jitter heartbeat pct: %d(sec)\n",
+          conf->detection.heartbeat_jitter_pct);
+  fprintf(stderr, "  Min heartbeat repeats: %d(sec)\n",
+          conf->detection.heartbeat_min_repeats);
   fprintf(stderr, "  Enable entropy check: %d\n",
           (int)conf->detection.enable_entropy_check);
+  fprintf(stderr, "  Max entropy: %d\n",
+          (int)conf->detection.max_entropy);
   fprintf(stderr, "  Trusted processes:\n");
   for (size_t i = 0; i < conf->detection.trusted_processes_len; i++) {
     char *dest = conf->detection.trusted_processes[i];

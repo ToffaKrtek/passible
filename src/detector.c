@@ -1,8 +1,10 @@
-#include <netinet/in.h>
 #define _POSIX_C_SOURCE 200809L
-#include "bpf/event.h"
 #include "detector.h"
+#include "bpf/event.h"
 #include "types.h"
+#include <arpa/inet.h>
+#include <math.h>
+#include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -45,6 +47,9 @@ static size_t suspicious_ports_len = 0;
 static long heartbeat_min_interval_sec = 15;
 static long hearbeat_jitter_pct = 20;
 static long hearbeat_min_repeats = 3;
+
+static int enable_entropy_check = 0;
+static int max_entropy = 0;
 
 static uint64_t hash_key(const conn_key_t *k) {
   uint64_t h = 14695981039346656037ULL;
@@ -142,13 +147,41 @@ int detector_init(passible_config *conf) {
       suspicious_ports[i] = conf->detection.suspicious_ports[i];
     }
   }
+
   if (conf->detection.min_heartbeat_interval_sec > 0)
     heartbeat_min_interval_sec = conf->detection.min_heartbeat_interval_sec;
   if (conf->detection.heartbeat_jitter_pct > 0)
     hearbeat_jitter_pct = conf->detection.heartbeat_jitter_pct;
   if (conf->detection.heartbeat_min_repeats > 0)
     hearbeat_min_repeats = conf->detection.heartbeat_min_repeats;
+
+  if (conf->detection.enable_entropy_check) {
+    enable_entropy_check = 1;
+    max_entropy =
+        (conf->detection.max_entropy > 0) ? conf->detection.max_entropy : 8;
+  }
+
   return EXIT_OK;
+}
+
+static int entopy_check(const uint8_t *data, size_t len) {
+  if (!data || len == 0)
+    return 0;
+
+  size_t freq[256] = {0};
+  for (size_t i = 0; i < len; i++) {
+    freq[data[i]]++;
+  }
+  double entropy = 0.0;
+  double inv_len = 1.0 / (double)len;
+
+  for (size_t i = 0; i < 256; i++) {
+    if (freq[i] > 0) {
+      double p = (double)freq[i] * inv_len;
+      entropy -= p * log2(p);
+    }
+  }
+  return entropy >= (double)max_entropy;
 }
 
 static int is_port_suspicious(uint16_t port) {
@@ -159,8 +192,8 @@ static int is_port_suspicious(uint16_t port) {
   return 0;
 }
 
-static int detect_hearbeat(const conn_entry_t *entry, long *out_interval_sec,
-                           int *out_count) {
+static int detect_heartbeat(const conn_entry_t *entry, long *out_interval_sec,
+                            int *out_count) {
   size_t n = entry->window_count;
   if (n < 2)
     return 0;
@@ -234,8 +267,16 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
     out->kind = DETECT_SUSPICIOUS_PORT;
     return 1;
   }
-  if (detect_hearbeat(entry, &out->observed_interval_sec, &out->count)) {
+  if (detect_heartbeat(entry, &out->observed_interval_sec, &out->count)) {
     out->kind = DETECT_HEARTBEAT;
+    return 1;
+  }
+
+  // TODO:: add payload_capture_enabled
+  if (enable_entropy_check && e->payload_len > 0 &&
+      e->payload_len <= MAX_PAYLOAD &&
+      entopy_check(e->payload, e->payload_len)) {
+    out->kind = DETECT_ENTROPY;
     return 1;
   }
   return 0;

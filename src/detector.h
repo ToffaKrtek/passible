@@ -8,6 +8,7 @@ typedef enum {
   DETECT_NONE = 0,
   DETECT_SUSPICIOUS_PORT,
   DETECT_HEARTBEAT,
+  DETECT_ENTROPY,
 } detect_kind_t;
 
 typedef struct {

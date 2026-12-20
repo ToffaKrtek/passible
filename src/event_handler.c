@@ -161,6 +161,13 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
                    "\"comm\":\"%s\",\"pid\":%u}\n",
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
+    } else if (det.kind == DETECT_ENTROPY) {
+      an =
+          snprintf(aler_jsonl, sizeof(aler_jsonl),
+                   "{\"type\":\"entropy\",\"rule\":\"high_entropy\","
+                   "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                   "\"comm\":\"%s\",\"pid\":%u,\"payload_len\":%u}\n",
+                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid, e->payload_len);
     }
     if (an > 0 && (size_t)an < sizeof(aler_jsonl))
       logging_alert(PASSIBLE_LOG_LEVEL_WARNING, aler_jsonl);

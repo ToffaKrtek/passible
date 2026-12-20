@@ -37,6 +37,7 @@ typedef struct {
   int heartbeat_jitter_pct;
   int heartbeat_min_repeats;
   int enable_entropy_check;
+  int max_entropy;
 } passible_detection_config;
 
 typedef struct {
