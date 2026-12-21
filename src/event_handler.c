@@ -8,6 +8,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -143,9 +144,13 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
     logging_alert(PASSIBLE_LOG_LEVEL_ERROR,
                   "{\"error\":\"detector scan failed\"}");
   } else if (hit > 0) {
+    uint64_t key = 0;
+    char rule[32] = "";
+
     char aler_jsonl[512];
     int an = 0;
     if (det.kind == DETECT_HEARTBEAT) {
+      snprintf(rule, sizeof(rule), "heartbeat");
       an = snprintf(
           aler_jsonl, sizeof(aler_jsonl),
           "{\"type\":\"heartbeat\",\"rule\":\"heartbeat\","
@@ -155,6 +160,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
           ip, (unsigned)ntohs(e->dst_port), comm, e->pid,
           det.observed_interval_sec, det.count);
     } else if (det.kind == DETECT_SUSPICIOUS_PORT) {
+      snprintf(rule, sizeof(rule), "suspicious_port");
       an =
           snprintf(aler_jsonl, sizeof(aler_jsonl),
                    "{\"type\":\"suspicious_port\",\"rule\":\"suspicious_port\","
@@ -162,6 +168,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    "\"comm\":\"%s\",\"pid\":%u}\n",
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
     } else if (det.kind == DETECT_ENTROPY) {
+      snprintf(rule, sizeof(rule), "entropy");
       an =
           snprintf(aler_jsonl, sizeof(aler_jsonl),
                    "{\"type\":\"entropy\",\"rule\":\"high_entropy\","
@@ -169,6 +176,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    "\"comm\":\"%s\",\"pid\":%u,\"payload_len\":%u}\n",
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid, e->payload_len);
     } else if (det.kind == DETECT_MINING_POOL_PORT) {
+      snprintf(rule, sizeof(rule), "MINING_POOL_PORT");
       an =
           snprintf(aler_jsonl, sizeof(aler_jsonl),
                    "{\"type\":\"mining_pool_port\",\"rule\":\"mining_pool_port\","
@@ -176,6 +184,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    "\"comm\":\"%s\",\"pid\":%u}\n",
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
     } else if (det.kind == DETECT_LONG_LIVED) {
+      snprintf(rule, sizeof(rule), "long_lived");
       an =
           snprintf(aler_jsonl, sizeof(aler_jsonl),
                    "{\"type\":\"long_living_connection\",\"rule\":\"long_living_connection\","
@@ -183,6 +192,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    "\"comm\":\"%s\",\"pid\":%u,\"observed_duration_sec\":%ld,\"events\":%d}\n",
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid, det.observed_duration_sec, det.count);
     } else if (det.kind == DETECT_DNS_TUNNELING) {
+      snprintf(rule, sizeof(rule), "dns_tunneling");
       an =
           snprintf(aler_jsonl, sizeof(aler_jsonl),
                    "{\"type\":\"dns_tunneling\",\"rule\":\"dns_tunneling\","
@@ -190,8 +200,10 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    "\"comm\":\"%s\",\"pid\":%u,\"query_count\":%d}\n",
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid, det.count);
     }
-    if (an > 0 && (size_t)an < sizeof(aler_jsonl))
-      logging_alert(PASSIBLE_LOG_LEVEL_WARNING, aler_jsonl);
+    if (an > 0 && (size_t)an < sizeof(aler_jsonl)){
+      key = logging_dedup_key(rule, comm, ip, ntohs(e->dst_port));
+      logging_alert_agg(PASSIBLE_LOG_LEVEL_WARNING, key, aler_jsonl);
+    }
   }
   logging_alert(PASSIBLE_LOG_LEVEL_INFO, jsonl);
 
