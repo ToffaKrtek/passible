@@ -91,7 +91,7 @@ int main(int argc, char *argv[]) {
 
 
   // TODO:: load eBPF-app by skeleton
-  if (bpf_loader_init() != 0) {
+  if (bpf_loader_init(&conf) != 0) {
     return EXIT_FAIL;
   }
   printf("passible starting...\n");

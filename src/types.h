@@ -38,7 +38,7 @@ typedef struct {
   int heartbeat_min_repeats;
   int enable_entropy_check;
   int max_entropy;
-  //TODO::add to config.c
+  //TODO::add to parse config (config.c)
   int enable_mining_pool_check;
   int *mining_pool_ports;
   size_t mining_pool_ports_len;
@@ -48,7 +48,7 @@ typedef struct {
   int enable_dns_tunneling_check;
   int dns_tunnel_min_queries;
   int dns_tunnel_window_sec;
-  //add to config.c
+  int capture_payload;
 } passible_detection_config;
 
 typedef struct {

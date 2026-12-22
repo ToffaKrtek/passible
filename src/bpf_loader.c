@@ -35,11 +35,15 @@ static int setup_signals(void) {
   return 0;
 }
 
-int bpf_loader_init(void) {
+int bpf_loader_init(passible_config *conf) {
+  if (!conf) return EXIT_WITH_ERROR;
   skel = passible_bpf__open_and_load();
   if (!skel) {
     fprintf(stderr, "Failed to open and load BPF skeleton\n");
     return EXIT_WITH_ERROR;
+  }
+  if (skel->rodata) {
+    skel->rodata->capture_payload = conf->detection.capture_payload ? 1u : 0u;
   }
   int err = passible_bpf__attach(skel);
   if (err) {
