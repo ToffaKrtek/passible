@@ -24,14 +24,25 @@ int handle_tcp_event(struct trace_event_raw_inet_sock_set_state *ctx) {
   if (!e) {
     return 0;
   }
-
   e->timestamp_ns = bpf_ktime_get_ns();
   e->pid = bpf_get_current_pid_tgid() >> 32;
   e->uid = bpf_get_current_uid_gid();
-  e->dst_ip4 = *((__u32 *)ctx->daddr);
+  e->schema_version = PASSIBLE_EVENT_SCHEMA_VERSION;
+
+  e->dst_ip4 = 0;
+  __builtin_memset(e->dst_ip6, 0, sizeof(e->dst_ip6));
+  e->family = ctx->family;
+  if (ctx->family == 2) { //AF_INET
+    __builtin_memcpy(&e->dst_ip4, ctx->daddr, sizeof(e->dst_ip4));
+  }else if (ctx->family == 10) { //AF_INET6
+    __builtin_memcpy(e->dst_ip6, ctx->daddr_v6,sizeof(e->dst_ip6));
+  }
+  //e->dst_ip4 = *((__u32 *)ctx->daddr);
   e->dst_port = ctx->dport;
   e->proto = IPPROTO_TCP;
   e->bytes = 0;
+  e->payload_len = 0;
+  __builtin_memset(e->payload, 0, sizeof(e->payload));
 
   // PROCESS NAME !!
   bpf_get_current_comm(&e->comm, sizeof(e->comm));

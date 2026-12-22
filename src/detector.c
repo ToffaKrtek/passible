@@ -1,6 +1,7 @@
+#include <sys/socket.h>
 #define _POSIX_C_SOURCE 200809L
-#include "detector.h"
 #include "bpf/event.h"
+#include "detector.h"
 #include "types.h"
 #include <arpa/inet.h>
 #include <math.h>
@@ -19,15 +20,16 @@
 #define ENTRY_TTL_SEC 60
 
 static const uint16_t MINING_POOL_PORTS_DEFAULT[] = {
-  3333, 4444, 5555, 7777, 8008, 9999, 14444, 14433, 45700
-};
-#define MINING_POOL_PORTS_DEFAULT_LEN \
+    3333, 4444, 5555, 7777, 8008, 9999, 14444, 14433, 45700};
+#define MINING_POOL_PORTS_DEFAULT_LEN                                          \
   (sizeof(MINING_POOL_PORTS_DEFAULT)) / sizeof(MINING_POOL_PORTS_DEFAULT[0])
 
 typedef struct {
   char comm[COMM_MAX_LEN];
   uint32_t pid;
-  uint32_t dst_ip;
+  uint16_t family;
+  uint32_t dst_ip4;
+  uint8_t dst_ip6[16];
   uint16_t dst_port;
 } conn_key_t;
 
@@ -83,17 +85,33 @@ static uint64_t hash_key(const conn_key_t *k) {
   }
   h ^= (uint64_t)k->pid;
   h *= 1099511628211ULL;
-  h ^= (uint64_t)k->dst_ip;
-  h *= 1099511628211ULL;
   h ^= (uint64_t)k->dst_port;
   h *= 1099511628211ULL;
+  if (k->family == AF_INET6) {
+    for (size_t i = 0; i < 16; i++) {
+      h ^= (uint8_t)k->dst_ip6[i];
+      h *= 1099511628211ULL;
+    }
+  } else {
+    h ^= (uint64_t)k->dst_ip4;
+    h *= 1099511628211ULL;
+  }
   return h;
 }
 
 static int keys_equeal(const conn_key_t *a, const conn_key_t *b) {
-  return a->pid == b->pid && a->dst_ip == b->dst_ip &&
-         a->dst_port == b->dst_port &&
-         strncmp(a->comm, b->comm, COMM_MAX_LEN) == 0;
+  if (a->pid != b->pid)
+    return 0;
+  if (a->family != b->family)
+    return 0;
+  if (a->dst_port != b->dst_port)
+    return 0;
+
+  if (strncmp(a->comm, b->comm, COMM_MAX_LEN) == 0)
+    return 0;
+  if (a->family == AF_INET6)
+    return memcmp(a->dst_ip6, b->dst_ip6, 16);
+  return a->dst_ip4 == b->dst_ip4;
 }
 
 static void evict_stale_or_oldest(time_t now) {
@@ -118,7 +136,8 @@ static void evict_stale_or_oldest(time_t now) {
   }
 }
 
-static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now, uint64_t now_ns) {
+static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now,
+                                       uint64_t now_ns) {
   uint64_t h = hash_key(key);
   size_t first_deleted = TABLE_CAPACITY;
 
@@ -188,19 +207,24 @@ int detector_init(passible_config *conf) {
 
   enable_mining_pool_check = conf->detection.enable_mining_pool_check;
   if (enable_mining_pool_check) {
-    if (conf->detection.mining_pool_ports_len > 0 
-        && conf->detection.mining_pool_ports) {
+    if (conf->detection.mining_pool_ports_len > 0 &&
+        conf->detection.mining_pool_ports) {
       mining_pool_ports_len = conf->detection.mining_pool_ports_len;
-      mining_pool_ports = calloc(mining_pool_ports_len, sizeof(*mining_pool_ports));
-      if (!mining_pool_ports) return EXIT_WITH_ERROR;
+      mining_pool_ports =
+          calloc(mining_pool_ports_len, sizeof(*mining_pool_ports));
+      if (!mining_pool_ports)
+        return EXIT_WITH_ERROR;
       for (size_t i = 0; i < mining_pool_ports_len; i++) {
         mining_pool_ports[i] = (uint16_t)conf->detection.mining_pool_ports[i];
       }
-    }else {
+    } else {
       mining_pool_ports_len = MINING_POOL_PORTS_DEFAULT_LEN;
-      mining_pool_ports = calloc(mining_pool_ports_len, sizeof(*mining_pool_ports));
-      if (!mining_pool_ports) return EXIT_WITH_ERROR;
-      memcpy(mining_pool_ports, MINING_POOL_PORTS_DEFAULT, sizeof(MINING_POOL_PORTS_DEFAULT));
+      mining_pool_ports =
+          calloc(mining_pool_ports_len, sizeof(*mining_pool_ports));
+      if (!mining_pool_ports)
+        return EXIT_WITH_ERROR;
+      memcpy(mining_pool_ports, MINING_POOL_PORTS_DEFAULT,
+             sizeof(MINING_POOL_PORTS_DEFAULT));
     }
   }
 
@@ -221,7 +245,8 @@ int detector_init(passible_config *conf) {
 
 static int is_mining_pool_port(uint16_t port) {
   for (size_t i = 0; i < mining_pool_ports_len; i++) {
-    if (mining_pool_ports[i] == port) return 1;
+    if (mining_pool_ports[i] == port)
+      return 1;
   }
   return 0;
 }
@@ -304,7 +329,14 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
   out->count = 0;
 
   conn_key_t key = {
-      .pid = e->pid, .dst_ip = e->dst_ip4, .dst_port = e->dst_port};
+      .pid = e->pid, .family = e->family, .dst_port = e->dst_port};
+  if (e->family == AF_INET6) {
+    memcpy(key.dst_ip6, e->dst_ip6, sizeof(key.dst_ip6));
+  }else if (e->family == AF_INET) {
+    key.dst_ip4 = e->dst_ip4;
+  }else {
+    return 0;
+  }
   size_t src_len = strnlen(e->comm, TASK_COMM_LEN);
   size_t dst_len = COMM_MAX_LEN - 1;
   size_t n = (src_len < dst_len) ? src_len : dst_len;
@@ -341,11 +373,12 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
   }
 
   if (enable_long_lived_check && !entry->long_lived_alerted) {
-    uint64_t duration_ns = (now_ns >= entry->first_seen_ns) ? 
-      now_ns - entry->first_seen_ns : 0;
-    uint64_t min_duration_ns = (uint64_t)long_lived_min_duration_sec * 1000000000ULL;
-    if (duration_ns >= min_duration_ns 
-        && entry->total_count >= (uint64_t)long_lived_min_events) {
+    uint64_t duration_ns =
+        (now_ns >= entry->first_seen_ns) ? now_ns - entry->first_seen_ns : 0;
+    uint64_t min_duration_ns =
+        (uint64_t)long_lived_min_duration_sec * 1000000000ULL;
+    if (duration_ns >= min_duration_ns &&
+        entry->total_count >= (uint64_t)long_lived_min_events) {
       entry->long_lived_alerted = 1;
       out->kind = DETECT_LONG_LIVED;
       out->observed_duration_sec = (long)(duration_ns / 1000000000ULL);
@@ -356,11 +389,11 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
 
   if (enable_dns_tunneling_check && port == 53 && !entry->dns_tunnel_alerted) {
     uint64_t window_ns = (uint64_t)dns_tunnel_window_sec * 1000000000ULL;
-    if (entry->dns_window_start_ns == 0 
-        || now_ns - entry->dns_window_start_ns > window_ns) {
+    if (entry->dns_window_start_ns == 0 ||
+        now_ns - entry->dns_window_start_ns > window_ns) {
       entry->dns_window_start_ns = now_ns;
       entry->dns_window_count = 1;
-    }else {
+    } else {
       entry->window_count++;
     }
     if (entry->dns_window_count >= (uint32_t)dns_tunnel_min_queries) {

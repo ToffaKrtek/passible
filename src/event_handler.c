@@ -97,12 +97,29 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                   "{\"error\":\"invalid payload_len\"}");
     return EXIT_WITH_ERROR;
   }
+  (void)ctx;
   /** сборка JSONL **/
-  char ip[INET_ADDRSTRLEN] = "0.0.0.0";
-  struct in_addr in = {.s_addr = e->dst_ip4};
-  if (!inet_ntop(AF_INET, &in, ip, sizeof(ip))) {
-    strncpy(ip, "0.0.0.0", sizeof(ip));
+  if (e->schema_version != PASSIBLE_EVENT_SCHEMA_VERSION) {
+    logging_alert(PASSIBLE_LOG_LEVEL_ERROR,
+                  "{\"error\":\"unsupported event schema\"}");
+    return EXIT_WITH_ERROR;
   }
+  char ip[INET6_ADDRSTRLEN] = "unknown";
+  const char *family_str = "unknown";
+
+  if (e->family == AF_INET) {
+    struct in_addr in = {.s_addr = e->dst_ip4};
+    if (inet_ntop(AF_INET, &in, ip, sizeof(ip)))
+      family_str = "ipv4";
+    else
+      snprintf(ip, sizeof(ip), "0.0.0.0");
+  } else if (e->family == AF_INET6) {
+    if (inet_ntop(AF_INET6, e->dst_ip6, ip, sizeof(ip)))
+      family_str = "ipv6";
+    else
+      snprintf(ip, sizeof(ip), "::");
+  }
+
   char raw_comm[TASK_COMM_LEN];
   char comm[64];
   if (resolve_proc_name(e->pid, raw_comm, sizeof(raw_comm)) == 0) {
@@ -116,10 +133,11 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
   char jsonl[512];
   int n = snprintf(jsonl, sizeof(jsonl),
                    "{\"ts\":%llu,\"pid\":%u,\"comm\":\"%s\",\"uid\":%u, "
-                   "\"proto\":%u,\"proto_name\":\"%s\",\"dst_ip\":\"%s\",\"dst_"
+                   "\"proto\":%u,\"proto_name\":\"%s\",\"family\":\"%s\",\"dst_"
+                   "ip\":\"%s\",\"dst_"
                    "port\":%u,\"bytes\":%u}\n",
                    (unsigned long long)e->timestamp_ns, e->pid, comm, e->uid,
-                   (unsigned)e->proto, proto_name(e->proto), ip,
+                   (unsigned)e->proto, proto_name(e->proto), family_str, ip,
                    (unsigned)ntohs(e->dst_port), e->bytes);
   if (n < 0 || (size_t)n >= sizeof(jsonl)) {
     logging_alert(PASSIBLE_LOG_LEVEL_ERROR,
@@ -169,38 +187,39 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
     } else if (det.kind == DETECT_ENTROPY) {
       snprintf(rule, sizeof(rule), "entropy");
-      an =
-          snprintf(aler_jsonl, sizeof(aler_jsonl),
-                   "{\"type\":\"entropy\",\"rule\":\"high_entropy\","
-                   "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
-                   "\"comm\":\"%s\",\"pid\":%u,\"payload_len\":%u}\n",
-                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid, e->payload_len);
+      an = snprintf(aler_jsonl, sizeof(aler_jsonl),
+                    "{\"type\":\"entropy\",\"rule\":\"high_entropy\","
+                    "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                    "\"comm\":\"%s\",\"pid\":%u,\"payload_len\":%u}\n",
+                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid,
+                    e->payload_len);
     } else if (det.kind == DETECT_MINING_POOL_PORT) {
       snprintf(rule, sizeof(rule), "MINING_POOL_PORT");
-      an =
-          snprintf(aler_jsonl, sizeof(aler_jsonl),
-                   "{\"type\":\"mining_pool_port\",\"rule\":\"mining_pool_port\","
-                   "\"severity\":\"critical\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
-                   "\"comm\":\"%s\",\"pid\":%u}\n",
-                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
+      an = snprintf(
+          aler_jsonl, sizeof(aler_jsonl),
+          "{\"type\":\"mining_pool_port\",\"rule\":\"mining_pool_port\","
+          "\"severity\":\"critical\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+          "\"comm\":\"%s\",\"pid\":%u}\n",
+          ip, (unsigned)ntohs(e->dst_port), comm, e->pid);
     } else if (det.kind == DETECT_LONG_LIVED) {
       snprintf(rule, sizeof(rule), "long_lived");
-      an =
-          snprintf(aler_jsonl, sizeof(aler_jsonl),
-                   "{\"type\":\"long_living_connection\",\"rule\":\"long_living_connection\","
-                   "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
-                   "\"comm\":\"%s\",\"pid\":%u,\"observed_duration_sec\":%ld,\"events\":%d}\n",
-                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid, det.observed_duration_sec, det.count);
+      an = snprintf(aler_jsonl, sizeof(aler_jsonl),
+                    "{\"type\":\"long_living_connection\",\"rule\":\"long_"
+                    "living_connection\","
+                    "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                    "\"comm\":\"%s\",\"pid\":%u,\"observed_duration_sec\":%ld,"
+                    "\"events\":%d}\n",
+                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid,
+                    det.observed_duration_sec, det.count);
     } else if (det.kind == DETECT_DNS_TUNNELING) {
       snprintf(rule, sizeof(rule), "dns_tunneling");
-      an =
-          snprintf(aler_jsonl, sizeof(aler_jsonl),
-                   "{\"type\":\"dns_tunneling\",\"rule\":\"dns_tunneling\","
-                   "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
-                   "\"comm\":\"%s\",\"pid\":%u,\"query_count\":%d}\n",
-                   ip, (unsigned)ntohs(e->dst_port), comm, e->pid, det.count);
+      an = snprintf(aler_jsonl, sizeof(aler_jsonl),
+                    "{\"type\":\"dns_tunneling\",\"rule\":\"dns_tunneling\","
+                    "\"severity\":\"high\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
+                    "\"comm\":\"%s\",\"pid\":%u,\"query_count\":%d}\n",
+                    ip, (unsigned)ntohs(e->dst_port), comm, e->pid, det.count);
     }
-    if (an > 0 && (size_t)an < sizeof(aler_jsonl)){
+    if (an > 0 && (size_t)an < sizeof(aler_jsonl)) {
       key = logging_dedup_key(rule, comm, ip, ntohs(e->dst_port));
       logging_alert_agg(PASSIBLE_LOG_LEVEL_WARNING, key, aler_jsonl);
     }

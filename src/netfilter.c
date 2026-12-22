@@ -60,13 +60,13 @@ static inline int match_v4(uint32_t ip_be, const cidr_t *r) {
   return (ip & mask) == (net & mask);
 }
 
-static inline int match_v6(const struct in6_addr *ip, const cidr_t *r) {
+static inline int match_v6(const unsigned char ip[16], const cidr_t *r) {
   size_t full = r->prefix / 8;
   size_t rem = r->prefix % 8;
-  if (full && memcmp(ip->s6_addr, r->net.v6.s6_addr, full) != 0) return 0;
+  if (full && memcmp(ip, r->net.v6.s6_addr, full) != 0) return 0;
   if (rem) {
     uint8_t mask = (uint8_t)(0xFFu << (8 - rem));
-    if ((ip->s6_addr[full] & mask) != (r->net.v6.s6_addr[full] & mask))
+    if ((ip[full] & mask) != (r->net.v6.s6_addr[full] & mask))
       return 0;
   }
   return 1;
@@ -129,7 +129,9 @@ int netfilter_filter(const struct passible_event *e) {
   if (!e || !rules)
     return 1;
   for (size_t i = 0; i < rules_len; i++) {
-    if (rules[i].family == AF_INET && match_v4(e->dst_ip4, &rules[i]))
+    if (rules[i].family == AF_INET && e->family == AF_INET && match_v4(e->dst_ip4, &rules[i]))
+      return 0;
+    if (rules[i].family == AF_INET6 && e->family == AF_INET6 && match_v6(e->dst_ip6, &rules[i]))
       return 0;
   }
   return 1;
