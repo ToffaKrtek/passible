@@ -28,6 +28,7 @@ typedef struct {
   char comm[COMM_MAX_LEN];
   uint32_t pid;
   uint16_t family;
+  uint16_t proto;
   uint32_t dst_ip4;
   uint8_t dst_ip6[16];
   uint16_t dst_port;
@@ -87,6 +88,8 @@ static uint64_t hash_key(const conn_key_t *k) {
   h *= 1099511628211ULL;
   h ^= (uint64_t)k->dst_port;
   h *= 1099511628211ULL;
+  h ^= (uint16_t)k->proto;
+  h *= 1099511628211ULL;
   if (k->family == AF_INET6) {
     for (size_t i = 0; i < 16; i++) {
       h ^= (uint8_t)k->dst_ip6[i];
@@ -105,6 +108,8 @@ static int keys_equeal(const conn_key_t *a, const conn_key_t *b) {
   if (a->family != b->family)
     return 0;
   if (a->dst_port != b->dst_port)
+    return 0;
+  if (a->proto != b->proto)
     return 0;
 
   if (strncmp(a->comm, b->comm, COMM_MAX_LEN) == 0)
@@ -328,13 +333,15 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
   out->observed_duration_sec = 0;
   out->count = 0;
 
-  conn_key_t key = {
-      .pid = e->pid, .family = e->family, .dst_port = e->dst_port};
+  conn_key_t key = {.pid = e->pid,
+                    .family = e->family,
+                    .dst_port = e->dst_port,
+                    .proto = e->proto};
   if (e->family == AF_INET6) {
     memcpy(key.dst_ip6, e->dst_ip6, sizeof(key.dst_ip6));
-  }else if (e->family == AF_INET) {
+  } else if (e->family == AF_INET) {
     key.dst_ip4 = e->dst_ip4;
-  }else {
+  } else {
     return 0;
   }
   size_t src_len = strnlen(e->comm, TASK_COMM_LEN);
