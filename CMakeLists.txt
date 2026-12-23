@@ -33,10 +33,11 @@ add_executable(passible
   src/netfilter.c
   src/detector.c
   src/procfilter.c
+  src/server.c
 )
 
 target_include_directories(passible PRIVATE src)
-target_link_libraries(passible PRIVATE PkgConfig::libbpf PkgConfig::libyaml m)
+target_link_libraries(passible PRIVATE PkgConfig::libbpf PkgConfig::libyaml m microhttpd)
 
 if(SYSTEMD_FOUND)
   target_compile_definitions(passible PRIVATE HAVE_SYSTEMD)

@@ -1,18 +1,18 @@
 #include "bpf_loader.h"
 #include "config.h"
+#include "detector.h"
 #include "logging.h"
 #include "netfilter.h"
 #include "procfilter.h"
-#include "detector.h"
+#include "server.h"
 #include "types.h"
 #include <getopt.h>
 #include <stdio.h>
 
 #define APP_VERSION "0.1.0"
+#define HTTP_PORT 9090
 
-void clean(passible_config *conf) {
-  config_free(conf);
-}
+void clean(passible_config *conf) { config_free(conf); }
 
 static void print_usage(const char *prog_name) {
   printf("Usage: %s [OPTIONS]\n"
@@ -89,9 +89,12 @@ int main(int argc, char *argv[]) {
     return EXIT_FAIL;
   }
 
-
   // TODO:: load eBPF-app by skeleton
   if (bpf_loader_init(&conf) != 0) {
+    return EXIT_FAIL;
+  }
+  if (server_init(&conf, HTTP_PORT) != 0) {
+    bpf_loader_destroy();
     return EXIT_FAIL;
   }
   printf("passible starting...\n");
@@ -105,6 +108,7 @@ int main(int argc, char *argv[]) {
   // TODO:: check activate prometheus (run http-server on other thread)
 
   // BREAK
+  server_shutdown();
   bpf_loader_destroy();
   logging_shutdown();
   netfilter_shutdown();
@@ -112,4 +116,3 @@ int main(int argc, char *argv[]) {
   clean(&conf);
   return EXIT_OK;
 }
-
