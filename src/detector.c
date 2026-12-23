@@ -1,5 +1,4 @@
 #include <sys/socket.h>
-#define _POSIX_C_SOURCE 200809L
 #include "bpf/event.h"
 #include "detector.h"
 #include "types.h"
@@ -43,10 +42,10 @@ typedef struct {
   uint64_t total_count;
   uint64_t total_bytes;
   uint64_t window_ts_ns[WINDOW_SIZE];
-  uint32_t window_bytes[WINDOW_SIZE];
   size_t window_head;
   size_t window_count;
 
+  int heartbeat_alerted;
   int long_lived_alerted;
   int dns_tunnel_alerted;
   uint64_t dns_window_start_ns;
@@ -112,10 +111,10 @@ static int keys_equeal(const conn_key_t *a, const conn_key_t *b) {
   if (a->proto != b->proto)
     return 0;
 
-  if (strncmp(a->comm, b->comm, COMM_MAX_LEN) == 0)
+  if (strncmp(a->comm, b->comm, COMM_MAX_LEN) != 0)
     return 0;
   if (a->family == AF_INET6)
-    return memcmp(a->dst_ip6, b->dst_ip6, 16);
+    return memcmp(a->dst_ip6, b->dst_ip6, 16) == 0;
   return a->dst_ip4 == b->dst_ip4;
 }
 
@@ -192,6 +191,12 @@ int detector_init(passible_config *conf) {
       conf->detection.suspicious_ports) {
     suspicious_ports_len = conf->detection.suspicious_ports_len;
     suspicious_ports = calloc(suspicious_ports_len, sizeof(*suspicious_ports));
+    if (!suspicious_ports) {
+      free(table);
+      table = NULL;
+      suspicious_ports_len = 0;
+      return EXIT_WITH_ERROR;
+    }
     for (size_t i = 0; i < suspicious_ports_len; i++) {
       suspicious_ports[i] = conf->detection.suspicious_ports[i];
     }
@@ -207,7 +212,7 @@ int detector_init(passible_config *conf) {
   if (conf->detection.enable_entropy_check) {
     enable_entropy_check = 1;
     max_entropy =
-        (conf->detection.max_entropy > 0) ? conf->detection.max_entropy : 8;
+        (conf->detection.max_entropy > 0) ? conf->detection.max_entropy : 6;
   }
 
   enable_mining_pool_check = conf->detection.enable_mining_pool_check;
@@ -332,6 +337,7 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
   out->observed_interval_sec = 0;
   out->observed_duration_sec = 0;
   out->count = 0;
+  out->total_bytes = 0;
 
   conn_key_t key = {.pid = e->pid,
                     .family = e->family,
@@ -359,8 +365,8 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
   entry->last_seen = now;
   entry->total_count++;
   entry->total_bytes += e->bytes;
+  out->total_bytes = entry->total_bytes;
   entry->window_ts_ns[entry->window_head] = (uint64_t)e->timestamp_ns;
-  entry->window_bytes[entry->window_head] = e->bytes;
   entry->window_head = (entry->window_head + 1) % WINDOW_SIZE;
   if (entry->window_count < WINDOW_SIZE)
     entry->window_count++;
@@ -374,7 +380,9 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
     out->kind = DETECT_MINING_POOL_PORT;
     return 1;
   }
-  if (detect_heartbeat(entry, &out->observed_interval_sec, &out->count)) {
+  if (!entry->heartbeat_alerted &&
+      detect_heartbeat(entry, &out->observed_interval_sec, &out->count)) {
+    entry->heartbeat_alerted = 1;
     out->kind = DETECT_HEARTBEAT;
     return 1;
   }
@@ -401,7 +409,7 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
       entry->dns_window_start_ns = now_ns;
       entry->dns_window_count = 1;
     } else {
-      entry->window_count++;
+      entry->dns_window_count++;
     }
     if (entry->dns_window_count >= (uint32_t)dns_tunnel_min_queries) {
       entry->dns_tunnel_alerted = 1;
@@ -422,14 +430,26 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
 }
 
 void detector_shutdown(void) {
-  if (table) {
-    free(table);
-    table = NULL;
-  }
-  if (suspicious_ports) {
-    free(suspicious_ports);
-    suspicious_ports = NULL;
-    suspicious_ports_len = 0;
-  }
+  free(table);
+  table = NULL;
+  free(suspicious_ports);
+  suspicious_ports = NULL;
+  suspicious_ports_len = 0;
+  free(mining_pool_ports);
+  mining_pool_ports = NULL;
+  mining_pool_ports_len = 0;
   active_entries = 0;
+
+  heartbeat_min_interval_sec = 15;
+  hearbeat_jitter_pct = 20;
+  hearbeat_min_repeats = 3;
+  enable_entropy_check = 0;
+  max_entropy = 0;
+  enable_mining_pool_check = 1;
+  enable_long_lived_check = 0;
+  long_lived_min_duration_sec = 300;
+  long_lived_min_events = 10;
+  enable_dns_tunneling_check = 0;
+  dns_tunnel_min_queries = 50;
+  dns_tunnel_window_sec = 60;
 }

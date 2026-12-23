@@ -34,19 +34,10 @@ int procfilter_init(passible_config *conf) {
   return EXIT_OK;
 }
 
-static int starts_with(const char *a, const char *b) {
-  size_t min_len = strlen(a);
-  size_t b_len = strlen(b);
-  if (b_len < min_len)
-    min_len = b_len;
-  if (strncmp(a, b, min_len) == 0)
-    return 1;
-  return 0;
-}
-
 int procfilter_filter(const struct passible_event *e) {
+  /* Точное совпадение имени процесса (comm) с trusted_processes. */
   for (size_t i = 0; i < trusted_processes_len; i++) {
-    if (starts_with(trusted_processes[i], e->comm))
+    if (strcmp(trusted_processes[i], e->comm) == 0)
       return 0;
   }
   return 1;

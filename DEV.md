@@ -58,6 +58,7 @@ make fmt
 | **pkg-config** | Поиск библиотек |
 | **libbpf-dev** (или `libbpf-devel`) | Заголовки и библиотеки eBPF |
 | **libyaml-dev** (или `libyaml-devel`) | Парсер YAML-конфига |
+| **libmicrohttpd-dev** (или `libmicrohttpd-devel`) | HTTP-сервер `/metrics` |
 | **jq** | Валидация JSONL-логов |
 | **git + sudo** | Клон, запуск демона |
 
@@ -80,12 +81,12 @@ make deps-install   # выполнить установку (sudo)
 
 | Дистрибутив | Команда |
 |---|---|
-| **Arch / Omarchy** | `sudo pacman -S --needed clang llvm cmake make pkg-config libbpf libyaml bpf jq` |
-| **Debian 12+** | `sudo apt-get update && sudo apt-get install clang llvm cmake make pkg-config libbpf-dev libyaml-dev bpftool jq` |
-| **Ubuntu 24.04+** | `sudo apt-get update && sudo apt-get install clang llvm cmake make pkg-config libbpf-dev libyaml-dev bpftool jq` |
-| **Ubuntu 22.04** | `sudo apt-get install clang llvm cmake make pkg-config libbpf-dev libyaml-dev jq` + сборка libbpf из исходников (0.5 слишком старый) |
-| **Fedora / RHEL 9+** | `sudo dnf install --assumeyes clang llvm cmake make pkg-config libbpf-devel libyaml-devel bpftool jq` |
-| **Alpine** | `sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev bpftool jq` |
+| **Arch / Omarchy** | `sudo pacman -S --needed clang llvm cmake make pkg-config libbpf libyaml libmicrohttpd bpf jq` |
+| **Debian 12+** | `sudo apt-get update && sudo apt-get install clang llvm cmake make pkg-config libbpf-dev libyaml-dev libmicrohttpd-dev bpftool jq` |
+| **Ubuntu 24.04+** | `sudo apt-get update && sudo apt-get install clang llvm cmake make pkg-config libbpf-dev libyaml-dev libmicrohttpd-dev bpftool jq` |
+| **Ubuntu 22.04** | `sudo apt-get install clang llvm cmake make pkg-config libbpf-dev libyaml-dev libmicrohttpd-dev jq` + сборка libbpf из исходников (0.5 слишком старый) |
+| **Fedora / RHEL 9+** | `sudo dnf install --assumeyes clang llvm cmake make pkg-config libbpf-devel libyaml-devel libmicrohttpd-devel bpftool jq` |
+| **Alpine** | `sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev libmicrohttpd-dev bpftool jq` |
 
 > **Arch:** пакет называется `bpf` (не `bpftool`), он даёт `/usr/bin/bpftool`.
 > **Ubuntu 22.04:** libbpf 0.5 — недостаточно для скелетов, нужен ≥ 0.6.
@@ -105,7 +106,7 @@ for c in clang bpftool cmake make pkg-config jq; do
 done
 
 # Библиотеки
-for m in libbpf yaml-0.1 libelf; do
+for m in libbpf yaml-0.1 libelf libmicrohttpd; do
   printf "%-10s " "$m"
   pkg-config --modversion "$m" 2>/dev/null || echo "НЕТ"
 done
@@ -158,20 +159,10 @@ cmake --build build-asan
 
 ### 3.4 Текущий статус сборки
 
-Сборка `make build` **проходит все этапы** (vmlinux.h → BPF-объект → скелет → cmake),
-но **не завершается** из-за реальных багов в коде. После закрытия #1–#5 проект соберётся.
-
-Блокирующие ошибки:
-
-| Задача | Ошибка | Файл |
-|---|---|---|
-| [#4](https://github.com/ToffaKrtek/passible/issues/4) | `errno` undeclared — ошибка компиляции gcc 16 | `bpf_loader.c` |
-| [#3](https://github.com/ToffaKrtek/passible/issues/3) | `;` в макросах `EXIT_*` | `types.h` |
-| [#1](https://github.com/ToffaKrtek/passible/issues/1) | Нет `vmlinux.h` / `bpftool` | сборка |
-| [#2](https://github.com/ToffaKrtek/passible/issues/2) | Нет `passible_bpf__attach` | `bpf_loader.c` |
-| [#5](https://github.com/ToffaKrtek/passible/issues/5) | `CMAKE_STANDARD` вместо `CMAKE_C_STANDARD` | `CMakeLists.txt` |
-
-После закрытия #1–#5 сборка завершится. Остальные задачи (6–43) — функционал.
+`make build` проходит все этапы (vmlinux.h → BPF-объект → скелет → cmake)
+и собирает `build/passible`. `make check` проверяет синтаксис всех модулей.
+Актуальные баги и шаги до MVP — в [`CONTEXT.md`](CONTEXT.md), issue
+[#44](https://github.com/ToffaKrtek/passible/issues/44).
 
 ---
 
@@ -193,7 +184,8 @@ sudo ./build/passible -c etc/passible/conf.yml
 sudo setcap cap_bpf,cap_perfmon,cap_kill,cap_sys_resource+ep ./build/passible
 ```
 
-Остановка — `Ctrl+C` (корректная остановка — задача [#8](https://github.com/ToffaKrtek/passible/issues/8)).
+Остановка — `Ctrl+C` (SIGINT) или `SIGTERM`: цикл ring buffer завершается,
+BPF отцепляется, лог сбрасывается и закрывается.
 
 ---
 
@@ -205,8 +197,8 @@ sudo setcap cap_bpf,cap_perfmon,cap_kill,cap_sys_resource+ep ./build/passible
 tracepoint → ring buffer → event_handler → фильтры → детектор → лог
 ```
 
-По умолчанию лог — `/tmp/passible_test.log` (хардкод в `main.c`).
-В конфигурации (`etc/passible/conf.yml`) — `/tmp/passible.log`.
+Лог задаётся в конфигурации (`log_file` в `etc/passible/conf.yml`, по
+умолчанию `/tmp/passible.log`) или флагом `-l/--logpath` (имеет приоритет).
 
 ### 5.2 Генерация трафика
 
@@ -233,8 +225,10 @@ done
 nc -vz 203.0.113.7 4444
 ```
 
-> Ловится только TCP `ESTABLISHED` (`newstate == 4`, `oldstate == 0`),
-> IPv4. UDP, ICMP и IPv6 не покрываются (задачи [#30](https://github.com/ToffaKrtek/passible/issues/30), [#29](https://github.com/ToffaKrtek/passible/issues/29)).
+> TCP-соединение даёт одно событие при закрытии (суммарные `bytes` tx+rx);
+> UDP — событие на датаграмму. Поддерживаются IPv4 и IPv6. ICMP не
+> отслеживается. Включение сбора payload — `capture_payload: true` в
+> `detection`.
 
 ### 5.3 Проверка лога
 
@@ -283,9 +277,10 @@ cmake --build build -- VERBOSE=1
 | `vmlinux.h file not found` | Не сгенерирован | `make build` (шаг 1) |
 | `bpf/passible.skel.h: Нет файла` | Не собран | `make build` (шаг 2-3) |
 | `bpftool: command not found` | Не установлен | `make deps` → `make build` |
-| `Failed to open and load BPF skeleton` | Нет прав / нет BTF | `sudo`, проверить `/sys/kernel/btf/vmlinux` |
-| Программа запущена, но лог пуст | Нет `attach` | Задача [#2](https://github.com/ToffaKrtek/passible/issues/2) |
-| `THIS IS EVENT` вместо данных | `event_handler` — заглушка | Задача [#9](https://github.com/ToffaKrtek/passible/issues/9) |
+| `Failed to open and load BPF skeleton` / «недостаточно прав для eBPF» | Нет прав / нет BTF | `sudo`, проверить `/sys/kernel/btf/vmlinux` |
+| `failed to initialize logging (...): Permission denied` при запуске под `sudo` | Файл лога в `/tmp` создан обычным пользователем, а `fs.protected_regular` запрещает root открывать чужой файл в sticky-каталоге | `sudo rm -f /tmp/passible.log` или `log_file: /var/log/passible.log` |
+| Программа запущена, но лог пуст | События отфильтрованы (`ignore_localhost`/`private`/`trusted_processes`) или нет трафика | Проверить `conf.yml`, `log_level: debug` |
+| `/metrics` пуст | Этап 6.2 не реализован | См. `CONTEXT.md`, раздел 6 |
 
 ---
 
@@ -313,12 +308,19 @@ etc/passible/conf.yml  конфигурация
 src/
   main.c            точка входа
   config.c/.h       парсер YAML
-  bpf_loader.c/.h   загрузчик eBPF
-  event_handler.c/.h обработчик событий
-  logging.c/.h      запись в лог
-  types.h           коды выхода
+  bpf_loader.c/.h   загрузчик eBPF, ring buffer loop, сигналы
+  event_handler.c/.h обработчик событий, JSONL, алерты
+  detector.c/.h     детекторы аномалий
+  netfilter.c/.h    фильтр по адресам/CIDR
+  procfilter.c/.h   фильтр по trusted_processes
+  server.c/.h       HTTP-сервер /healthz и /metrics
+  logging.c/.h      запись в лог, агрегация алертов
+  journal.c/.h      вывод в systemd journald
+  log_level.c/.h    уровни логирования
+  comm.c/.h         чтение /proc/<pid>/comm
+  types.h           коды выхода и структуры конфигурации
   bpf/
-    passible.bpf.c  eBPF: tracepoint inet_sock_set_state
+    passible.bpf.c  eBPF: tracepoint, fentry, kprobe
     event.h         struct passible_event
     vmlinux.h       генерируется
     passible.skel.h генерируется

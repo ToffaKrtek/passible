@@ -114,7 +114,7 @@ check:
 	for f in src/*.c; do \
 	  printf "  %-28s " "$$f"; \
 	  if clang -fsyntax-only -std=gnu11 -Wall -Wextra -Isrc \
-	           `pkg-config --cflags yaml-0.1 libbpf` \
+	           `pkg-config --cflags yaml-0.1 libbpf libmicrohttpd` \
 	           "$$f" 2>/tmp/_passible_err.txt; then \
 	    echo "OK"; \
 	  else \
@@ -171,7 +171,7 @@ deps:
 ifeq ($(DISTRO),arch)
 	@echo "# Arch / Omarchy:"
 	@echo "sudo pacman -S --needed clang llvm cmake make pkg-config \\"
-	@echo "  libbpf libyaml bpf jq systemd"
+	@echo "  libbpf libyaml libmicrohttpd bpf jq systemd"
 	@echo ""
 	@echo "# bpf даёт /usr/bin/bpftool (пакета 'bpftool' в Arch нет)"
 else ifeq ($(DISTRO),debian)
@@ -179,7 +179,7 @@ else ifeq ($(DISTRO),debian)
 	@echo "sudo apt-get update"
 	@echo "sudo apt-get install --no-install-recommends \\"
 	@echo "  clang llvm cmake make pkg-config libbpf-dev libyaml-dev \\"
-	@echo "  bpftool jq libsystemd-dev"
+	@echo "  libmicrohttpd-dev bpftool jq libsystemd-dev"
 	@echo ""
 	@echo "# Ubuntu 22.04 и старше: отдельного пакета bpftool нет, используйте"
 	@echo "#   sudo apt-get install linux-tools-common linux-tools-\$$(uname -r)"
@@ -188,11 +188,11 @@ else ifeq ($(DISTRO),fedora)
 	@echo "# Fedora / RHEL 9+:"
 	@echo "sudo dnf install --assumeyes \\"
 	@echo "  clang llvm cmake make pkg-config libbpf-devel libyaml-devel \\"
-	@echo "  bpftool jq systemd-devel"
+	@echo "  libmicrohttpd-devel bpftool jq systemd-devel"
 else ifeq ($(DISTRO),alpine)
 	@echo "# Alpine:"
 	@echo "sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev \\"
-	@echo "  bpftool jq systemd-dev"
+	@echo "  libmicrohttpd-dev bpftool jq systemd-dev"
 else
 	@echo "# Неизвестный дистрибутив."
 	@echo "# Требуются: clang, llvm, cmake, make, pkg-config, libbpf (>=0.6),"
@@ -223,16 +223,16 @@ help:
 deps-install:
 	@echo "==> Установка зависимостей для $(DISTRO) ($(UNAME_M)) (sudo)"
 ifeq ($(DISTRO),arch)
-	sudo pacman -S --needed clang llvm cmake make pkg-config libbpf libyaml bpf jq systemd
+	sudo pacman -S --needed clang llvm cmake make pkg-config libbpf libyaml libmicrohttpd bpf jq systemd
 else ifeq ($(DISTRO),debian)
 	sudo apt-get update
-	sudo apt-get install --no-install-recommends clang llvm cmake make pkg-config libbpf-dev libyaml-dev bpftool jq libsystemd-dev
+	sudo apt-get install --no-install-recommends clang llvm cmake make pkg-config libbpf-dev libyaml-dev libmicrohttpd-dev bpftool jq libsystemd-dev
 else ifeq ($(DISTRO),fedora)
-	sudo dnf install --assumeyes clang llvm cmake make pkg-config libbpf-devel libyaml-devel bpftool jq systemd-devel
+	sudo dnf install --assumeyes clang llvm cmake make pkg-config libbpf-devel libyaml-devel libmicrohttpd-devel bpftool jq systemd-devel
 else ifeq ($(DISTRO),alpine)
-	sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev bpftool jq systemd-dev
+	sudo apk add clang llvm cmake make pkgconfig libbpf-dev yaml-dev libmicrohttpd-dev bpftool jq systemd-dev
 else
 	@echo "Неизвестный дистрибутив. Установите вручную:"
-	@echo "  clang, llvm, cmake, make, pkg-config, libbpf (>=0.6), libyaml, bpftool, jq, systemd"
+	@echo "  clang, llvm, cmake, make, pkg-config, libbpf (>=0.6), libyaml, libmicrohttpd, bpftool, jq, systemd"
 endif
 	@echo "✅ Готово"

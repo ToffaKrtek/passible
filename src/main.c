@@ -6,13 +6,12 @@
 #include "procfilter.h"
 #include "server.h"
 #include "types.h"
+#include <errno.h>
 #include <getopt.h>
 #include <stdio.h>
+#include <string.h>
 
 #define APP_VERSION "0.1.0"
-#define HTTP_PORT 9090
-
-void clean(passible_config *conf) { config_free(conf); }
 
 static void print_usage(const char *prog_name) {
   printf("Usage: %s [OPTIONS]\n"
@@ -28,6 +27,7 @@ static void print_usage(const char *prog_name) {
 int main(int argc, char *argv[]) {
   const char *config_path = DEFAULT_CONFIG_FILE;
   const char *log_path = DEFAULT_LOG_FILE;
+  int log_path_set = 0;
   int opt;
   int is_debug = 0;
   static struct option long_options[] = {{"config", required_argument, 0, 'c'},
@@ -43,6 +43,7 @@ int main(int argc, char *argv[]) {
       break;
     case 'l':
       log_path = optarg;
+      log_path_set = 1;
       break;
     case 'd':
       is_debug = 1;
@@ -60,59 +61,86 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  // TODO:: load conf.yml + optional flag '-c'
-  int err;
   passible_config conf;
-  err = config_load(config_path, &conf);
-  if (err) {
+  if (config_load(config_path, &conf) != EXIT_OK) {
+    fprintf(stderr, "passible: failed to load config '%s'\n", config_path);
     return EXIT_FAIL;
   }
   if (is_debug) {
     print_config(&conf);
-    conf.log_level = 3; // PASSIBLE_LOG_LEVEL_DEBUG
-  }
-  // print_config(&conf);
-  // config_free(&conf);
-  // TODO:: init loger (open file/join to journald)
-  logging_init(&conf, log_path); // TEST
-  // logging_alert("{\"test\" : true}");     // TEST
-  err = netfilter_init(&conf);
-  if (err) {
-    return EXIT_FAIL;
-  }
-  err = procfilter_init(&conf);
-  if (err) {
-    return EXIT_FAIL;
-  }
-  err = detector_init(&conf);
-  if (err) {
-    return EXIT_FAIL;
+    conf.log_level = PASSIBLE_LOG_LEVEL_DEBUG;
   }
 
-  // TODO:: load eBPF-app by skeleton
-  if (bpf_loader_init(&conf) != 0) {
-    return EXIT_FAIL;
+  int logging_inited = 0;
+  int netfilter_inited = 0;
+  int procfilter_inited = 0;
+  int detector_inited = 0;
+  int bpf_inited = 0;
+  int server_inited = 0;
+  int status = EXIT_FAIL;
+
+  const char *effective_log_path = log_path_set ? log_path : conf.log_file;
+  errno = 0;
+  if (logging_init(&conf, effective_log_path) != EXIT_OK) {
+    int log_err = errno;
+    fprintf(stderr, "passible: failed to initialize logging (%s): %s\n",
+            effective_log_path ? effective_log_path : "(null)",
+            log_err ? strerror(log_err) : "unknown error");
+    if (log_err == EACCES || log_err == EPERM) {
+      fprintf(stderr,
+              "passible: hint: check permissions on the log file; a file "
+              "created by another user in /tmp cannot be opened by root "
+              "(fs.protected_regular). Remove it or use /var/log.\n");
+    }
+    goto cleanup;
   }
-  if (server_init(&conf, HTTP_PORT) != 0) {
+  logging_inited = 1;
+
+  if (netfilter_init(&conf) != EXIT_OK) {
+    fprintf(stderr, "passible: failed to initialize netfilter\n");
+    goto cleanup;
+  }
+  netfilter_inited = 1;
+
+  if (procfilter_init(&conf) != EXIT_OK) {
+    fprintf(stderr, "passible: failed to initialize procfilter\n");
+    goto cleanup;
+  }
+  procfilter_inited = 1;
+
+  if (detector_init(&conf) != EXIT_OK) {
+    fprintf(stderr, "passible: failed to initialize detector\n");
+    goto cleanup;
+  }
+  detector_inited = 1;
+
+  if (bpf_loader_init(&conf) != EXIT_OK) {
+    goto cleanup;
+  }
+  bpf_inited = 1;
+
+  if (server_init(&conf, 0) != EXIT_OK) {
+    goto cleanup;
+  }
+  server_inited = 1;
+
+  status = bpf_loader_start_event_loop();
+
+cleanup:
+  if (server_inited)
+    server_shutdown();
+  if (bpf_inited)
     bpf_loader_destroy();
-    return EXIT_FAIL;
+  if (logging_inited) {
+    logging_flush();
+    logging_shutdown();
   }
-  printf("passible starting...\n");
-  bpf_loader_start_event_loop();
-  // TODO:: SIGINT/SIGTERM -> correctly upload BPF and exit
-  // TODO:: loop for ring buffer:
-  //               a. PID -> proc name
-  //               b. Check whitelist (IP, port, proc)
-  //               c. if not exclude -> check in detector
-  //               d. if detector triggered -> write to log
-  // TODO:: check activate prometheus (run http-server on other thread)
-
-  // BREAK
-  server_shutdown();
-  bpf_loader_destroy();
-  logging_shutdown();
-  netfilter_shutdown();
-  procfilter_shutdown();
-  clean(&conf);
-  return EXIT_OK;
+  if (detector_inited)
+    detector_shutdown();
+  if (netfilter_inited)
+    netfilter_shutdown();
+  if (procfilter_inited)
+    procfilter_shutdown();
+  config_free(&conf);
+  return status;
 }

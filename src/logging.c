@@ -1,7 +1,6 @@
 #include "logging.h"
 #include "journal.h"
 #include "types.h"
-#include <bits/time.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -37,6 +36,7 @@ static passible_log_target target = PASSIBLE_LOG_FILE;
 
 static char log_buf[LOG_BUF_SZ];
 static unsigned pending;
+static int inited;
 static int shut_down;
 
 static uint64_t get_now_ms(void) {
@@ -45,11 +45,8 @@ static uint64_t get_now_ms(void) {
   return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
 }
 
-#define FNV_OFFSET_BASIS_64 14695981039346656037ULL
-#define FNV_PRIME_64 1099511628211ULL
-
 uint64_t logging_dedup_key(const char *rule, const char *comm,
-                              const char *dst_ip, unsigned short dst_port) {
+                           const char *dst_ip, unsigned short dst_port) {
   uint64_t h = 14695981039346656037ULL;
 #define MIX(byte) (h ^= (uint8_t)(byte), h *= 1099511628211ULL)
   if (rule)
@@ -75,10 +72,10 @@ static void write_line_locked(passible_log_level lvl, const char *line) {
     journal_print(lvl, line);
     return;
   }
-  if (!fptr)
+  if (target == PASSIBLE_LOG_NULL || !fptr)
     return;
   fprintf(fptr, "%s\n", line);
-  if (lvl >= PASSIBLE_LOG_LEVEL_ERROR) {
+  if (lvl <= PASSIBLE_LOG_LEVEL_WARNING) {
     fflush(fptr);
     pending = 0;
   } else if (++pending >= LOG_FLUSH_EVERY) {
@@ -90,22 +87,19 @@ static void write_line_locked(passible_log_level lvl, const char *line) {
 static void flush_entry_locked(dedup_entry_t *e) {
   if (!e->pending)
     return;
-  char out[1024];
   if (e->count > 1) {
+    char out[1024];
     size_t len = strlen(e->pending);
-    if (len > 0 && e->pending[len - 1] == '}' && len + 32 < sizeof(out)) {
-      snprintf(out, sizeof(out), "%.*s,\"count\":%llu}", (int)(len - 1),
-               e->pending, (unsigned long long)e->count);
+    if (len > 0 && e->pending[len - 1] == '}' && len + 64 < sizeof(out)) {
+      snprintf(out, sizeof(out), "%.*s,\"repeat_count\":%llu}", (int)(len - 1),
+               e->pending, (unsigned long long)(e->count - 1));
     } else {
       snprintf(out, sizeof(out), "%s", e->pending);
     }
-  } else {
-    snprintf(out, sizeof(out), "%s", e->pending);
-  }
-  write_line_locked(e->lvl, out);
-  stat_emitted++;
-  if (e->count > 1)
+    write_line_locked(e->lvl, out);
+    stat_emitted++;
     stat_suppressed += (e->count - 1);
+  }
   free(e->pending);
   e->pending = NULL;
   e->key = 0;
@@ -163,18 +157,21 @@ static void sweep_expired_locked(uint64_t now) {
 }
 
 int logging_init(const passible_config *conf, const char *log_path) {
-  if (!conf)
+  if (!conf || inited)
     return EXIT_WITH_ERROR;
 
   target = conf->log_target;
+  conf_lvl = conf->log_level;
 
   memset(dedup_cache, 0, sizeof(dedup_cache));
   dedup_next_idx = 0;
   shut_down = 0;
+  pending = 0;
 
   if (mtx_init(&lock, mtx_plain) != thrd_success) {
     return EXIT_WITH_ERROR;
   }
+  inited = 1;
 
   if (conf->log_target == PASSIBLE_LOG_STDERR) {
     fptr = stderr;
@@ -182,32 +179,42 @@ int logging_init(const passible_config *conf, const char *log_path) {
   }
   if (conf->log_target == PASSIBLE_LOG_FILE) {
     if (!log_path || log_path[0] == '\0') {
+      fptr = NULL;
       mtx_destroy(&lock);
+      inited = 0;
       return EXIT_WITH_ERROR;
     }
     fptr = fopen(log_path, "a");
     if (!fptr) {
       mtx_destroy(&lock);
+      inited = 0;
       return EXIT_WITH_ERROR;
     }
     if (setvbuf(fptr, log_buf, _IOFBF, sizeof(log_buf)) != 0) {
       fclose(fptr);
       fptr = NULL;
       mtx_destroy(&lock);
+      inited = 0;
       return EXIT_WITH_ERROR;
     }
-    pending = 0;
     return EXIT_OK;
   }
   if (conf->log_target == PASSIBLE_LOG_JOURNALD) {
+    fptr = NULL;
     return EXIT_OK;
   }
+  if (conf->log_target == PASSIBLE_LOG_NULL) {
+    fptr = NULL;
+    return EXIT_OK;
+  }
+  fptr = NULL;
   mtx_destroy(&lock);
+  inited = 0;
   return EXIT_WITH_ERROR;
 }
 
 void logging_alert(passible_log_level lvl, const char *event) {
-  if (!event || lvl < conf_lvl)
+  if (!inited || !event || lvl > conf_lvl)
     return;
   if (mtx_lock(&lock) != thrd_success)
     return;
@@ -219,7 +226,7 @@ void logging_alert(passible_log_level lvl, const char *event) {
 }
 
 int logging_alert_agg(passible_log_level lvl, uint64_t key, const char *event) {
-  if (!event || lvl < conf_lvl)
+  if (!inited || !event || lvl > conf_lvl)
     return EXIT_OK;
   if (key == 0)
     return EXIT_WITH_ERROR;
@@ -239,21 +246,31 @@ int logging_alert_agg(passible_log_level lvl, uint64_t key, const char *event) {
     return EXIT_OK;
   }
   slot = alloc_locked(key, lvl, event);
-  mtx_unlock(&lock);
-  if (!slot)
+  if (!slot) {
+    mtx_unlock(&lock);
     return EXIT_WITH_ERROR;
-  return EXIT_FAILURE;
+  }
+  /* Первый алерт пишем сразу, повторы агрегируются до flush. */
+  write_line_locked(lvl, event);
+  stat_emitted++;
+  mtx_unlock(&lock);
+  return EXIT_OK;
 }
 
 void logging_flush(void) {
+  if (!inited)
+    return;
   if (mtx_lock(&lock) != thrd_success)
     return;
-  sweep_expired_locked(UINT16_MAX);
+  for (size_t i = 0; i < DEDUP_CACHE_SIZE; i++)
+    flush_entry_locked(&dedup_cache[i]);
+  if (fptr && fptr != stderr)
+    fflush(fptr);
   mtx_unlock(&lock);
 }
 
 void logging_shutdown(void) {
-  if (shut_down)
+  if (!inited || shut_down)
     return;
   if (mtx_lock(&lock) != thrd_success)
     return;
@@ -266,4 +283,5 @@ void logging_shutdown(void) {
   mtx_unlock(&lock);
   mtx_destroy(&lock);
   shut_down = 1;
+  inited = 0;
 }

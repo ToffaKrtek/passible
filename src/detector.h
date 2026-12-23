@@ -3,6 +3,7 @@
 
 #include "bpf/event.h"
 #include "types.h"
+#include <stdint.h>
 
 typedef enum {
   DETECT_NONE = 0,
@@ -19,6 +20,7 @@ typedef struct {
   long observed_interval_sec;
   long observed_duration_sec;
   int count;
+  uint64_t total_bytes;
 } detect_result_t;
 
 int detector_init(passible_config *conf);

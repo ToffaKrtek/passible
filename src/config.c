@@ -1,68 +1,285 @@
 #include "config.h"
-#include "types.h"
 #include "log_level.h"
+#include "types.h"
+#include <ctype.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <yaml.h>
 
 const char *DEFAULT_LOG_FILE = "/var/log/passible.log";
 const char *DEFAULT_CONFIG_FILE = "/etc/passible/conf.yml";
 
-static int get_log_target(char *target) {
-  if (!target) return PASSIBLE_LOG_STDERR;
-  if (strcmp(target, "stderr") == 0) return PASSIBLE_LOG_STDERR;
-  if (strcmp(target, "file") == 0) return PASSIBLE_LOG_FILE;
-  if (strcmp(target, "journald") == 0) return PASSIBLE_LOG_JOURNALD;
+static int get_log_target(const char *target) {
+  if (!target)
+    return PASSIBLE_LOG_STDERR;
+  if (strcmp(target, "stderr") == 0)
+    return PASSIBLE_LOG_STDERR;
+  if (strcmp(target, "file") == 0)
+    return PASSIBLE_LOG_FILE;
+  if (strcmp(target, "journald") == 0)
+    return PASSIBLE_LOG_JOURNALD;
+  if (strcmp(target, "null") == 0)
+    return PASSIBLE_LOG_NULL;
 
   char *end = NULL;
   errno = 0;
   long num = strtol(target, &end, 10);
   if (errno == 0 && end != target && *end == '\0') {
     switch (num) {
-      case 3: return PASSIBLE_LOG_NULL;
-      case 2: return PASSIBLE_LOG_STDERR;
-      case 1: return PASSIBLE_LOG_JOURNALD;
-      case 0: return PASSIBLE_LOG_FILE;
+    case 3:
+      return PASSIBLE_LOG_NULL;
+    case 2:
+      return PASSIBLE_LOG_STDERR;
+    case 1:
+      return PASSIBLE_LOG_JOURNALD;
+    case 0:
+      return PASSIBLE_LOG_FILE;
     }
   }
   return PASSIBLE_LOG_STDERR;
 }
 
-int config_load(const char *path, passible_config *out) {
-  FILE *fh = fopen(path, "r");
-  if (fh == NULL) {
-    return EXIT_WITH_ERROR;
+/* Возвращает указатель на строковое значение скаляра или NULL. */
+static const char *scalar_str(yaml_node_t *node) {
+  if (!node || node->type != YAML_SCALAR_NODE)
+    return NULL;
+  return (const char *)node->data.scalar.value;
+}
+
+/* true/1/yes/on -> 1; false/0/no/off -> 0. Возвращает 1 при успехе. */
+static int parse_bool(const char *s, int *out) {
+  if (!s || !out)
+    return 0;
+  if (strcmp(s, "1") == 0 || strcasecmp(s, "true") == 0 ||
+      strcasecmp(s, "yes") == 0 || strcasecmp(s, "on") == 0) {
+    *out = 1;
+    return 1;
   }
+  if (strcmp(s, "0") == 0 || strcasecmp(s, "false") == 0 ||
+      strcasecmp(s, "no") == 0 || strcasecmp(s, "off") == 0) {
+    *out = 0;
+    return 1;
+  }
+  return 0;
+}
+
+static int parse_bool_node(yaml_node_t *node, int *out) {
+  return parse_bool(scalar_str(node), out);
+}
+
+static int parse_int_node(yaml_node_t *node, int *out) {
+  const char *s = scalar_str(node);
+  if (!s)
+    return 0;
+  *out = atoi(s);
+  return 1;
+}
+
+/* Парсит YAML-последовательность строк в NULL-terminated массив. */
+static int parse_string_list(yaml_document_t *doc, yaml_node_t *seq,
+                             char ***out_arr, size_t *out_len) {
+  if (!seq || seq->type != YAML_SEQUENCE_NODE)
+    return EXIT_OK;
+  size_t count =
+      seq->data.sequence.items.top - seq->data.sequence.items.start;
+  if (count == 0) {
+    *out_len = 0;
+    return EXIT_OK;
+  }
+  char **arr = calloc(count, sizeof(char *));
+  if (!arr)
+    return EXIT_WITH_ERROR;
+  size_t index = 0;
+  for (yaml_node_item_t *item = seq->data.sequence.items.start;
+       item < seq->data.sequence.items.top; item++, index++) {
+    yaml_node_t *node = yaml_document_get_node(doc, *item);
+    const char *s = scalar_str(node);
+    if (!s)
+      continue;
+    char *copy = strdup(s);
+    if (!copy) {
+      for (size_t j = 0; j < index; j++)
+        free(arr[j]);
+      free(arr);
+      return EXIT_WITH_ERROR;
+    }
+    arr[index] = copy;
+  }
+  *out_arr = arr;
+  *out_len = count;
+  return EXIT_OK;
+}
+
+/* Парсит YAML-последовательность целых в массив int. */
+static int parse_int_list(yaml_document_t *doc, yaml_node_t *seq, int **out_arr,
+                          size_t *out_len) {
+  if (!seq || seq->type != YAML_SEQUENCE_NODE)
+    return EXIT_OK;
+  size_t count =
+      seq->data.sequence.items.top - seq->data.sequence.items.start;
+  if (count == 0) {
+    *out_len = 0;
+    return EXIT_OK;
+  }
+  int *arr = calloc(count, sizeof(int));
+  if (!arr)
+    return EXIT_WITH_ERROR;
+  size_t index = 0;
+  for (yaml_node_item_t *item = seq->data.sequence.items.start;
+       item < seq->data.sequence.items.top; item++, index++) {
+    yaml_node_t *node = yaml_document_get_node(doc, *item);
+    const char *s = scalar_str(node);
+    if (!s)
+      continue;
+    arr[index] = atoi(s);
+  }
+  *out_arr = arr;
+  *out_len = count;
+  return EXIT_OK;
+}
+
+static void parse_network_block(yaml_document_t *doc, yaml_node_t *block,
+                                passible_config *out) {
+  for (yaml_node_pair_t *pair = block->data.mapping.pairs.start;
+       pair < block->data.mapping.pairs.top; pair++) {
+    yaml_node_t *key = yaml_document_get_node(doc, pair->key);
+    yaml_node_t *val = yaml_document_get_node(doc, pair->value);
+    const char *k = scalar_str(key);
+    if (!k)
+      continue;
+    if (strcmp(k, "ignore_localhost") == 0) {
+      parse_bool_node(val, &out->network.ignore_localhost);
+    } else if (strcmp(k, "ignore_private_networks") == 0) {
+      parse_bool_node(val, &out->network.ignore_private_networks);
+    } else if (strcmp(k, "ignore_public_dns") == 0) {
+      parse_bool_node(val, &out->network.ignore_public_dns);
+    } else if (strcmp(k, "ignore_destinations") == 0) {
+      if (parse_string_list(doc, val, &out->network.ignore_destinations,
+                            &out->network.ignore_destinations_len) != EXIT_OK)
+        out->network.ignore_destinations = NULL;
+    }
+  }
+}
+
+static void parse_detection_block(yaml_document_t *doc, yaml_node_t *block,
+                                  passible_config *out) {
+  for (yaml_node_pair_t *pair = block->data.mapping.pairs.start;
+       pair < block->data.mapping.pairs.top; pair++) {
+    yaml_node_t *key = yaml_document_get_node(doc, pair->key);
+    yaml_node_t *val = yaml_document_get_node(doc, pair->value);
+    const char *k = scalar_str(key);
+    if (!k)
+      continue;
+    if (strcmp(k, "trusted_processes") == 0) {
+      if (parse_string_list(doc, val, &out->detection.trusted_processes,
+                            &out->detection.trusted_processes_len) != EXIT_OK)
+        out->detection.trusted_processes = NULL;
+    } else if (strcmp(k, "suspicious_ports") == 0) {
+      if (parse_int_list(doc, val, &out->detection.suspicious_ports,
+                         &out->detection.suspicious_ports_len) != EXIT_OK)
+        out->detection.suspicious_ports = NULL;
+    } else if (strcmp(k, "min_heartbeat_interval_sec") == 0) {
+      parse_int_node(val, &out->detection.min_heartbeat_interval_sec);
+    } else if (strcmp(k, "heartbeat_jitter_pct") == 0) {
+      parse_int_node(val, &out->detection.heartbeat_jitter_pct);
+    } else if (strcmp(k, "heartbeat_min_repeats") == 0) {
+      parse_int_node(val, &out->detection.heartbeat_min_repeats);
+    } else if (strcmp(k, "enable_entropy_check") == 0) {
+      parse_bool_node(val, &out->detection.enable_entropy_check);
+    } else if (strcmp(k, "max_entropy") == 0) {
+      parse_int_node(val, &out->detection.max_entropy);
+    } else if (strcmp(k, "enable_mining_pool_check") == 0) {
+      parse_bool_node(val, &out->detection.enable_mining_pool_check);
+    } else if (strcmp(k, "mining_pool_ports") == 0) {
+      if (parse_int_list(doc, val, &out->detection.mining_pool_ports,
+                         &out->detection.mining_pool_ports_len) != EXIT_OK)
+        out->detection.mining_pool_ports = NULL;
+    } else if (strcmp(k, "enable_long_lived_check") == 0) {
+      parse_bool_node(val, &out->detection.enable_long_lived_check);
+    } else if (strcmp(k, "long_lived_min_duration_sec") == 0) {
+      parse_int_node(val, &out->detection.long_lived_min_duration_sec);
+    } else if (strcmp(k, "long_lived_min_events") == 0) {
+      parse_int_node(val, &out->detection.long_lived_min_events);
+    } else if (strcmp(k, "enable_dns_tunneling_check") == 0) {
+      parse_bool_node(val, &out->detection.enable_dns_tunneling_check);
+    } else if (strcmp(k, "dns_tunnel_min_queries") == 0) {
+      parse_int_node(val, &out->detection.dns_tunnel_min_queries);
+    } else if (strcmp(k, "dns_tunnel_window_sec") == 0) {
+      parse_int_node(val, &out->detection.dns_tunnel_window_sec);
+    } else if (strcmp(k, "capture_payload") == 0) {
+      parse_bool_node(val, &out->detection.capture_payload);
+    }
+  }
+}
+
+static void parse_prometheus_block(yaml_document_t *doc, yaml_node_t *block,
+                                   passible_config *out) {
+  for (yaml_node_pair_t *pair = block->data.mapping.pairs.start;
+       pair < block->data.mapping.pairs.top; pair++) {
+    yaml_node_t *key = yaml_document_get_node(doc, pair->key);
+    yaml_node_t *val = yaml_document_get_node(doc, pair->value);
+    const char *k = scalar_str(key);
+    if (!k)
+      continue;
+    if (strcmp(k, "enabled") == 0) {
+      parse_bool_node(val, &out->prometheus.enabled);
+    } else if (strcmp(k, "port") == 0) {
+      parse_int_node(val, &out->prometheus.port);
+    }
+  }
+}
+
+int config_load(const char *path, passible_config *out) {
+  if (!path || !out)
+    return EXIT_WITH_ERROR;
+  FILE *fh = fopen(path, "r");
+  if (fh == NULL)
+    return EXIT_WITH_ERROR;
+
   yaml_parser_t parser;
   yaml_document_t document;
+  int parser_initialized = 0;
+  int document_loaded = 0;
+  int rc = EXIT_WITH_ERROR;
 
   if (!yaml_parser_initialize(&parser)) {
     fclose(fh);
     return EXIT_WITH_ERROR;
   }
+  parser_initialized = 1;
   yaml_parser_set_input_file(&parser, fh);
   if (yaml_parser_load(&parser, &document) != 1) {
-    fclose(fh);
-    return EXIT_WITH_ERROR;
+    goto cleanup;
   }
+  document_loaded = 1;
 
   yaml_node_t *root = yaml_document_get_root_node(&document);
   if (!root || root->type != YAML_MAPPING_NODE) {
-    yaml_document_delete(&document);
-    fclose(fh);
-    return EXIT_WITH_ERROR;
+    goto cleanup;
   }
+
   memset(out, 0, sizeof(*out));
   out->log_file = strdup(DEFAULT_LOG_FILE);
+  if (!out->log_file)
+    goto cleanup;
   out->log_level = PASSIBLE_LOG_LEVEL_ERROR;
   out->log_target = PASSIBLE_LOG_STDERR;
   out->network.ignore_localhost = 1;
   out->network.ignore_private_networks = 1;
   out->detection.min_heartbeat_interval_sec = 20;
+  out->detection.heartbeat_jitter_pct = 20;
+  out->detection.heartbeat_min_repeats = 3;
   out->detection.enable_entropy_check = 1;
+  out->detection.enable_mining_pool_check = 1;
+  out->detection.long_lived_min_duration_sec = 300;
+  out->detection.long_lived_min_events = 10;
+  out->detection.dns_tunnel_min_queries = 50;
+  out->detection.dns_tunnel_window_sec = 60;
+  out->detection.capture_payload = 0;
   out->prometheus.enabled = 0;
   out->prometheus.port = 0;
 
@@ -70,237 +287,66 @@ int config_load(const char *path, passible_config *out) {
        pair < root->data.mapping.pairs.top; pair++) {
     yaml_node_t *key_node = yaml_document_get_node(&document, pair->key);
     yaml_node_t *value_node = yaml_document_get_node(&document, pair->value);
+    const char *key = scalar_str(key_node);
+    if (!key)
+      continue;
 
-    if (key_node->type == YAML_SCALAR_NODE) {
-      if (value_node->type == YAML_MAPPING_NODE) {
-        if (strcmp((char *)key_node->data.scalar.value, "network") == 0) {
-          // PARSE NETWORK BLOCK
-          for (yaml_node_pair_t *network_pair =
-                   value_node->data.mapping.pairs.start;
-               network_pair < value_node->data.mapping.pairs.top;
-               network_pair++) {
-            yaml_node_t *network_key_node =
-                yaml_document_get_node(&document, network_pair->key);
-            yaml_node_t *network_value_node =
-                yaml_document_get_node(&document, network_pair->value);
-            if (network_key_node->type == YAML_SCALAR_NODE) {
-              if (strcmp((char *)network_key_node->data.scalar.value,
-                         "ignore_localhost") == 0) {
-                if (network_value_node->data.scalar.value) {
-                  out->network.ignore_localhost =
-                      atoi((char *)network_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)network_key_node->data.scalar.value,
-                                "ignore_private_networks") == 0) {
-
-                if (network_value_node->data.scalar.value) {
-                  out->network.ignore_private_networks =
-                      atoi((char *)network_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)network_key_node->data.scalar.value,
-                                "ignore_public_dns") == 0) {
-                if (network_value_node->data.scalar.value) {
-                  out->network.ignore_public_dns =
-                      atoi((char *)network_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)network_key_node->data.scalar.value,
-                                "ignore_destinations") == 0 &&
-                         network_value_node->type == YAML_SEQUENCE_NODE) {
-                out->network.ignore_destinations_len =
-                    network_value_node->data.sequence.items.top -
-                    network_value_node->data.sequence.items.start;
-                if (out->network.ignore_destinations_len > 0) {
-                  out->network.ignore_destinations = malloc(
-                      out->network.ignore_destinations_len * sizeof(char *));
-                  size_t index = 0;
-                  for (yaml_node_item_t *item =
-                           network_value_node->data.sequence.items.start;
-                       item < network_value_node->data.sequence.items.top;
-                       item++, index++) {
-                    yaml_node_t *arr_item_node =
-                        yaml_document_get_node(&document, *item);
-                    if (arr_item_node->type == YAML_SCALAR_NODE) {
-                      if (arr_item_node->data.scalar.value) {
-                        char *copy =
-                            strdup((char *)arr_item_node->data.scalar.value);
-                        if (!copy) {
-                          config_free(out);
-                          return EXIT_WITH_ERROR;
-                        }
-                        out->network.ignore_destinations[index] = copy;
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        } else if (strcmp((char *)key_node->data.scalar.value, "detection") ==
-                   0) {
-          // PARSE DETECTION BLOCK
-          for (yaml_node_pair_t *detection_pair =
-                   value_node->data.mapping.pairs.start;
-               detection_pair < value_node->data.mapping.pairs.top;
-               detection_pair++) {
-            yaml_node_t *detection_key_node =
-                yaml_document_get_node(&document, detection_pair->key);
-            yaml_node_t *detection_value_node =
-                yaml_document_get_node(&document, detection_pair->value);
-            if (detection_key_node->type == YAML_SCALAR_NODE) {
-              if (strcmp((char *)detection_key_node->data.scalar.value,
-                         "trusted_processes") == 0 &&
-                  detection_value_node->type == YAML_SEQUENCE_NODE) {
-                out->detection.trusted_processes_len =
-                    detection_value_node->data.sequence.items.top -
-                    detection_value_node->data.sequence.items.start;
-                if (out->detection.trusted_processes_len > 0) {
-                  out->detection.trusted_processes = malloc(
-                      out->detection.trusted_processes_len * sizeof(char *));
-                  size_t index = 0;
-                  for (yaml_node_item_t *item =
-                           detection_value_node->data.sequence.items.start;
-                       item < detection_value_node->data.sequence.items.top;
-                       item++, index++) {
-                    yaml_node_t *arr_item_node =
-                        yaml_document_get_node(&document, *item);
-                    if (arr_item_node->type == YAML_SCALAR_NODE) {
-                      if (arr_item_node->data.scalar.value) {
-                        char *copy =
-                            strdup((char *)arr_item_node->data.scalar.value);
-                        if (!copy) {
-                          config_free(out);
-                          return EXIT_WITH_ERROR;
-                        }
-                        out->detection.trusted_processes[index] = copy;
-                      }
-                    }
-                  }
-                }
-              } else if (strcmp((char *)detection_key_node->data.scalar.value,
-                                "suspicious_ports") == 0 &&
-                         detection_value_node->type == YAML_SEQUENCE_NODE) {
-                out->detection.suspicious_ports_len =
-                    detection_value_node->data.sequence.items.top -
-                    detection_value_node->data.sequence.items.start;
-                if (out->detection.suspicious_ports_len > 0) {
-                  out->detection.suspicious_ports =
-                      malloc(out->detection.suspicious_ports_len * sizeof(int));
-                  size_t index = 0;
-                  for (yaml_node_item_t *item =
-                           detection_value_node->data.sequence.items.start;
-                       item < detection_value_node->data.sequence.items.top;
-                       item++, index++) {
-                    yaml_node_t *arr_item_node =
-                        yaml_document_get_node(&document, *item);
-                    if (arr_item_node->type == YAML_SCALAR_NODE) {
-                      if (arr_item_node->data.scalar.value) {
-                        out->detection.suspicious_ports[index] =
-                            atoi((char *)arr_item_node->data.scalar.value);
-                      }
-                    }
-                  }
-                }
-              } else if (strcmp((char *)detection_key_node->data.scalar.value,
-                                "min_heartbeat_interval_sec") == 0) {
-                if (detection_value_node->data.scalar.value) {
-                  out->detection.min_heartbeat_interval_sec =
-                      atoi((char *)detection_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)detection_key_node->data.scalar.value,
-                                "heartbeat_jitter_pct") == 0) {
-                if (detection_value_node->data.scalar.value) {
-                  out->detection.heartbeat_jitter_pct =
-                      atoi((char *)detection_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)detection_key_node->data.scalar.value,
-                                "heartbeat_min_repeats") == 0) {
-                if (detection_value_node->data.scalar.value) {
-                  out->detection.heartbeat_min_repeats =
-                      atoi((char *)detection_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)detection_key_node->data.scalar.value,
-                                "enable_entropy_check") == 0) {
-                if (detection_value_node->data.scalar.value) {
-                  out->detection.enable_entropy_check =
-                      atoi((char *)detection_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)detection_key_node->data.scalar.value,
-                                "max_entropy") == 0) {
-                if (detection_value_node->data.scalar.value) {
-                  out->detection.max_entropy =
-                      atoi((char *)detection_value_node->data.scalar.value);
-                }
-              }
-            }
-          }
-        } else if (strcmp((char *)key_node->data.scalar.value, "prometheus") ==
-                   0) {
-          // PARSE PROMETHEUS BLOCK
-          for (yaml_node_pair_t *prometheus_pair =
-                   value_node->data.mapping.pairs.start;
-               prometheus_pair < value_node->data.mapping.pairs.top;
-               prometheus_pair++) {
-            yaml_node_t *prometheus_key_node =
-                yaml_document_get_node(&document, prometheus_pair->key);
-            yaml_node_t *prometheus_value_node =
-                yaml_document_get_node(&document, prometheus_pair->value);
-            if (prometheus_key_node->type == YAML_SCALAR_NODE) {
-              if (strcmp((char *)prometheus_key_node->data.scalar.value,
-                         "enabled") == 0) {
-
-                if (prometheus_value_node->data.scalar.value) {
-                  out->prometheus.enabled =
-                      atoi((char *)prometheus_value_node->data.scalar.value);
-                }
-              } else if (strcmp((char *)prometheus_key_node->data.scalar.value,
-                                "port") == 0) {
-                if (prometheus_value_node->data.scalar.value) {
-                  out->prometheus.port =
-                      atoi((char *)prometheus_value_node->data.scalar.value);
-                }
-              }
-            }
-          }
+    if (value_node->type == YAML_MAPPING_NODE) {
+      if (strcmp(key, "network") == 0) {
+        parse_network_block(&document, value_node, out);
+      } else if (strcmp(key, "detection") == 0) {
+        parse_detection_block(&document, value_node, out);
+      } else if (strcmp(key, "prometheus") == 0) {
+        parse_prometheus_block(&document, value_node, out);
+      }
+    } else if (value_node->type == YAML_SCALAR_NODE) {
+      const char *s = scalar_str(value_node);
+      if (!s)
+        continue;
+      if (strcmp(key, "log_file") == 0) {
+        char *copy = strdup(s);
+        if (!copy) {
+          config_free(out);
+          goto cleanup;
         }
-      } else {
-        // PARSE NON BLOCK
-        if (strcmp((char *)key_node->data.scalar.value, "log_file") == 0) {
-
-          if (value_node->data.scalar.value) {
-            char *copy = strdup((char *)value_node->data.scalar.value);
-            if (!copy) {
-              config_free(out);
-              return EXIT_WITH_ERROR;
-            }
-            out->log_file = copy;
-          }
-        } else if (strcmp((char *)key_node->data.scalar.value, "log_level") ==
-                   0) {
-          if (value_node->data.scalar.value) {
-            out->log_level =
-                get_log_level((char *)value_node->data.scalar.value);
-          }
-        } else if (strcmp((char *)key_node->data.scalar.value, "log_target") ==
-                   0) {
-          if (value_node->data.scalar.value) {
-            out->log_target =
-                get_log_target((char *)value_node->data.scalar.value);
-          }
-        }
+        free(out->log_file);
+        out->log_file = copy;
+      } else if (strcmp(key, "log_level") == 0) {
+        out->log_level = get_log_level((char *)s);
+      } else if (strcmp(key, "log_target") == 0) {
+        out->log_target = get_log_target(s);
       }
     }
   }
 
-  return EXIT_OK;
+  rc = EXIT_OK;
+
+cleanup:
+  if (document_loaded)
+    yaml_document_delete(&document);
+  if (parser_initialized)
+    yaml_parser_delete(&parser);
+  fclose(fh);
+  return rc;
 }
 
 void config_free(passible_config *cfg) {
   if (!cfg)
     return;
   free(cfg->log_file);
-  free(cfg->network.ignore_destinations);
-  free(cfg->detection.trusted_processes);
+  if (cfg->network.ignore_destinations) {
+    for (size_t i = 0; i < cfg->network.ignore_destinations_len; i++)
+      free(cfg->network.ignore_destinations[i]);
+    free(cfg->network.ignore_destinations);
+  }
+  if (cfg->detection.trusted_processes) {
+    for (size_t i = 0; i < cfg->detection.trusted_processes_len; i++)
+      free(cfg->detection.trusted_processes[i]);
+    free(cfg->detection.trusted_processes);
+  }
   free(cfg->detection.suspicious_ports);
+  free(cfg->detection.mining_pool_ports);
+  memset(cfg, 0, sizeof(*cfg));
 }
 
 void print_config(passible_config *conf) {
