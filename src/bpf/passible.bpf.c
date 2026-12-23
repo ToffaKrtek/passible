@@ -11,6 +11,30 @@
 #define AF_INET 2
 #define AF_INET6 10
 
+struct passible_flow_stats {
+  __u64 first_ts_ns;
+  __u64 last_ts_ns;
+  __u64 tx_bytes;
+  __u64 rx_bytes;
+  __u32 tx_packets;
+  __u32 rx_packets;
+  __u32 pid;
+  __u16 family;
+  __u16 dport;
+  __u32 daddr4;
+  __u8 daddr6[16];
+  __u8 comm[TASK_COMM_LEN];
+  __u8 proto;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);
+  __type(value, struct passible_flow_stats);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+} flows SEC(".maps");
+
 const volatile __u32 capture_payload = 0;
 
 struct {
@@ -41,17 +65,123 @@ init_event(__u8 proto, __u16 family, __u16 dport, __u64 bytes) {
 
 static __always_inline void try_capture_udp_payload(struct msghdr *msg,
                                                     struct passible_event *e) {
-  if (!capture_payload) return;
+  if (!capture_payload)
+    return;
   __u8 iter_type = 0;
-  if (BPF_CORE_READ_INTO(&iter_type, msg, msg_iter.iter_type) != 0) return;
-  if (iter_type != 1) return;
-  struct iovec iov = {};
-  if (BPF_CORE_READ_USER_INTO(&iov, msg, msg_iter.iov_offset) != 0) return;
-  if(!iov.iov_base || !iov.iov_len) return;
+  if (BPF_CORE_READ_INTO(&iter_type, msg, msg_iter.iter_type) != 0)
+    return;
+  const void *ubuf = NULL;
+  __u64 len = 0;
+  if (iter_type == ITER_IOVEC) {
+    struct iovec *iov_ptr = NULL;
+    if (BPF_CORE_READ_INTO(&iov_ptr, msg, msg_iter.__iov) != 0)
+      return;
+    if (!iov_ptr)
+      return;
+    struct iovec iov = {};
+    if (bpf_probe_read_kernel(&iov, sizeof(iov), iov_ptr) != 0)
+      return;
+    ubuf = iov.iov_base;
+    len = iov.iov_len;
+  } else if (iter_type == ITER_UBUF) {
+    ubuf = BPF_CORE_READ(msg, msg_iter.ubuf);
+    len = BPF_CORE_READ(msg, msg_iter.count);
+  } else {
+    return;
+  }
 
-  __u32 n = iov.iov_len < MAX_PAYLOAD ? (__u32)iov.iov_len : (__u32)MAX_PAYLOAD;
-  if (bpf_probe_read_user(e->payload, n, iov.iov_base) != 0) return;
+  if (!ubuf || !len)
+    return;
+
+  __u32 n = len < MAX_PAYLOAD ? (__u32)len : (__u32)MAX_PAYLOAD;
+  if (bpf_probe_read_user(e->payload, n, ubuf) != 0)
+    return;
   e->payload_len = (unsigned char)n;
+}
+
+static __always_inline struct passible_flow_stats *
+init_flow_stats(struct sock *sk) {
+  __u64 key = (__u64)sk;
+  struct passible_flow_stats *f = bpf_map_lookup_elem(&flows, &key);
+  if (f) {
+    return f;
+  }
+  struct passible_flow_stats init = {};
+  init.first_ts_ns = bpf_ktime_get_ns();
+  init.last_ts_ns = init.first_ts_ns;
+  init.pid = bpf_get_current_pid_tgid() >> 32;
+  init.family = BPF_CORE_READ(sk, __sk_common.skc_family);
+  init.dport = BPF_CORE_READ(sk, __sk_common.skc_dport);
+  if (init.family == AF_INET) {
+    init.daddr4 = BPF_CORE_READ(sk, __sk_common.skc_daddr);
+  } else {
+    BPF_CORE_READ_INTO(&init.daddr6, sk,
+                       __sk_common.skc_v6_daddr.in6_u.u6_addr8);
+  }
+  bpf_get_current_comm(&init.comm, sizeof(init.comm));
+  init.proto = IPPROTO_TCP;
+  if (bpf_map_update_elem(&flows, &key, &init, BPF_NOEXIST) == 0) {
+    return bpf_map_lookup_elem(&flows, &key);
+  }
+  return bpf_map_lookup_elem(&flows, &key);
+}
+
+SEC("fentry/tcp_sendmsg")
+int BPF_PROG(handle_tcp_send, struct sock *sk, struct msghdr *msg,
+             size_t size) {
+  (void)msg;
+  struct passible_flow_stats *f = init_flow_stats(sk);
+  if (!f)
+    return 0;
+  f->last_ts_ns = bpf_ktime_get_ns();
+  f->tx_bytes += size;
+  f->tx_packets += 1;
+  return 0;
+}
+
+SEC("fentry/tcp_recvmsg")
+int BPF_PROG(handle_tcp_recv, struct sock *sk, struct msghdr *msg,
+             size_t size) {
+  (void)msg;
+  struct passible_flow_stats *f = init_flow_stats(sk);
+  if (!f)
+    return 0;
+  f->last_ts_ns = bpf_ktime_get_ns();
+  f->rx_bytes += size;
+  f->rx_packets += 1;
+  return 0;
+}
+
+SEC("tracepoint/sock/inet_sock_set_state")
+int handle_tcp_close(struct trace_event_raw_inet_sock_set_state *ctx) {
+  if (ctx->protocol != IPPROTO_TCP)
+    return 0;
+  if (ctx->newstate != TCP_CLOSE) {
+    return 0;
+  }
+  __u64 key = (__u64)ctx->skaddr;
+  struct passible_flow_stats *f = bpf_map_lookup_elem(&flows, &key);
+  if (!f)
+    return 0;
+
+  struct passible_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
+  if (!e)
+    return 0;
+
+  e->timestamp_ns = f->last_ts_ns;
+  e->pid = f->pid;
+  e->family = f->family;
+  e->dst_port = f->dport;
+  e->dst_ip4 = f->daddr4;
+  __builtin_memcpy(e->dst_ip6, f->daddr6, sizeof(e->dst_ip6));
+  e->proto = f->proto;
+  e->bytes = (unsigned int)f->tx_bytes;
+  e->schema_version = PASSIBLE_EVENT_SCHEMA_VERSION;
+  e->payload_len = 0;
+  __builtin_memcpy(e->comm, f->comm, TASK_COMM_LEN);
+  bpf_ringbuf_submit(e, 0);
+  bpf_map_delete_elem(&flows, &key);
+  return 0;
 }
 
 SEC("tracepoint/sock/inet_sock_set_state")
