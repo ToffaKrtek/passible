@@ -1,0 +1,24 @@
+# logrotate для JSONL-лога passible.
+#
+# Установка: скопировать в /etc/logrotate.d/passible.
+# passible переоткрывает файл по SIGHUP, поэтому после ротации нужно
+# отправить сигнал процессу (systemctl reload или pkill -HUP).
+#
+# Встроенная ротация по размеру (log_max_size_mb / log_max_files)
+# работает независимо. Чтобы не дублировать ротацию, при использовании
+# logrotate задайте в conf.yml:
+#   log_max_size_mb: 0
+
+/var/log/passible.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 root root
+    postrotate
+        systemctl reload passible.service 2>/dev/null || \
+            pkill -HUP -x passible 2>/dev/null || true
+    endscript
+}

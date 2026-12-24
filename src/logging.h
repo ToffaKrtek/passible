@@ -19,4 +19,7 @@ int logging_alert_agg(passible_log_level lvl,
 
 void logging_flush(void);
 void logging_shutdown(void);
+
+/* Переоткрывает файл лога (SIGHUP / logrotate). Безопасен для всех таргетов. */
+void logging_reopen(void);
 #endif // !PASSIBLE_LOGGING_H
