@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include <sys/socket.h>
 #include "bpf/event.h"
 #include "detector.h"
@@ -53,7 +54,7 @@ typedef struct {
 } conn_entry_t;
 
 static conn_entry_t *table = NULL;
-static size_t active_entries = 0;
+static _Atomic size_t active_entries_atomic = 0;
 
 static uint16_t *suspicious_ports = NULL;
 static size_t suspicious_ports_len = 0;
@@ -127,16 +128,16 @@ static void evict_stale_or_oldest(time_t now) {
     if (now - table[i].last_seen >= ENTRY_TTL_SEC) {
       table[i].in_use = 0;
       table[i].deleted = 1;
-      active_entries--;
+      atomic_fetch_sub(&active_entries_atomic, 1);
     } else if (table[i].last_seen <= oldest_time) {
       oldest_time = table[i].last_seen;
       oldest_idx = i;
     }
   }
-  if (active_entries >= MAX_CONNECTIONS && oldest_idx < TABLE_CAPACITY) {
+  if (atomic_load(&active_entries_atomic) >= MAX_CONNECTIONS && oldest_idx < TABLE_CAPACITY) {
     table[oldest_idx].in_use = 0;
     table[oldest_idx].deleted = 1;
-    active_entries--;
+    atomic_fetch_sub(&active_entries_atomic, 1);
   }
 }
 
@@ -160,7 +161,7 @@ static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now,
       }
     }
   }
-  if (active_entries >= MAX_CONNECTIONS) {
+  if (atomic_load(&active_entries_atomic) >= MAX_CONNECTIONS) {
     evict_stale_or_oldest(now);
   }
   for (size_t i = 0; i < TABLE_CAPACITY; i++) {
@@ -172,7 +173,7 @@ static conn_entry_t *upsert_connection(const conn_key_t *key, time_t now,
       table[target].key = *key;
       table[target].last_seen = now;
       table[target].first_seen_ns = now_ns;
-      active_entries++;
+      atomic_fetch_add(&active_entries_atomic, 1);
       return &table[target];
     }
   }
@@ -185,7 +186,7 @@ int detector_init(passible_config *conf) {
   table = calloc(TABLE_CAPACITY, sizeof(conn_entry_t));
   if (!table)
     return EXIT_WITH_ERROR;
-  active_entries = 0;
+  atomic_store(&active_entries_atomic, 0);
 
   if (conf->detection.suspicious_ports_len > 0 &&
       conf->detection.suspicious_ports) {
@@ -333,7 +334,7 @@ static int detect_heartbeat(const conn_entry_t *entry, long *out_interval_sec,
 int detector_scan(const struct passible_event *e, detect_result_t *out) {
   if (!e || !out)
     return -1;
-  out->kind = DETECT_NONE;
+  out->kind = PASSIBLE_DETECT_NONE;
   out->observed_interval_sec = 0;
   out->observed_duration_sec = 0;
   out->count = 0;
@@ -373,17 +374,17 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
 
   uint16_t port = ntohs(e->dst_port);
   if (is_port_suspicious(port)) {
-    out->kind = DETECT_SUSPICIOUS_PORT;
+    out->kind = PASSIBLE_DETECT_SUSPICIOUS_PORT;
     return 1;
   }
   if (enable_mining_pool_check && is_mining_pool_port(port)) {
-    out->kind = DETECT_MINING_POOL_PORT;
+    out->kind = PASSIBLE_DETECT_MINING_POOL_PORT;
     return 1;
   }
   if (!entry->heartbeat_alerted &&
       detect_heartbeat(entry, &out->observed_interval_sec, &out->count)) {
     entry->heartbeat_alerted = 1;
-    out->kind = DETECT_HEARTBEAT;
+    out->kind = PASSIBLE_DETECT_HEARTBEAT;
     return 1;
   }
 
@@ -395,7 +396,7 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
     if (duration_ns >= min_duration_ns &&
         entry->total_count >= (uint64_t)long_lived_min_events) {
       entry->long_lived_alerted = 1;
-      out->kind = DETECT_LONG_LIVED;
+      out->kind = PASSIBLE_DETECT_LONG_LIVED;
       out->observed_duration_sec = (long)(duration_ns / 1000000000ULL);
       out->count = (int)entry->total_count;
       return 1;
@@ -413,7 +414,7 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
     }
     if (entry->dns_window_count >= (uint32_t)dns_tunnel_min_queries) {
       entry->dns_tunnel_alerted = 1;
-      out->kind = DETECT_DNS_TUNNELING;
+      out->kind = PASSIBLE_DETECT_DNS_TUNNELING;
       out->count = (int)entry->dns_window_count;
       return 1;
     }
@@ -423,10 +424,14 @@ int detector_scan(const struct passible_event *e, detect_result_t *out) {
   if (enable_entropy_check && e->payload_len > 0 &&
       e->payload_len <= MAX_PAYLOAD &&
       entropy_check(e->payload, e->payload_len)) {
-    out->kind = DETECT_ENTROPY;
+    out->kind = PASSIBLE_DETECT_ENTROPY;
     return 1;
   }
   return 0;
+}
+
+uint64_t detector_active_count(void) {
+  return atomic_load(&active_entries_atomic);
 }
 
 void detector_shutdown(void) {
@@ -438,7 +443,7 @@ void detector_shutdown(void) {
   free(mining_pool_ports);
   mining_pool_ports = NULL;
   mining_pool_ports_len = 0;
-  active_entries = 0;
+  atomic_store(&active_entries_atomic, 0);
 
   heartbeat_min_interval_sec = 15;
   hearbeat_jitter_pct = 20;

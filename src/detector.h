@@ -5,18 +5,8 @@
 #include "types.h"
 #include <stdint.h>
 
-typedef enum {
-  DETECT_NONE = 0,
-  DETECT_SUSPICIOUS_PORT,
-  DETECT_HEARTBEAT,
-  DETECT_ENTROPY,
-  DETECT_MINING_POOL_PORT,
-  DETECT_LONG_LIVED,
-  DETECT_DNS_TUNNELING,
-} detect_kind_t;
-
 typedef struct {
-  detect_kind_t kind;
+  passible_detect_kind_t kind;
   long observed_interval_sec;
   long observed_duration_sec;
   int count;
@@ -25,5 +15,6 @@ typedef struct {
 
 int detector_init(passible_config *conf);
 int detector_scan(const struct passible_event *e, detect_result_t *out);
+uint64_t detector_active_count(void);
 void detector_shutdown(void);
 #endif // !PASSIBLE_DETECTOR_H

@@ -2,6 +2,7 @@
 #include "comm.h"
 #include "detector.h"
 #include "logging.h"
+#include "metrics.h"
 #include "netfilter.h"
 #include "procfilter.h"
 #include "types.h"
@@ -130,13 +131,16 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                   "{\"error\":\"unsupported event schema\"}");
     return EXIT_OK;
   }
+  metrics_inc_events();
   /* Фильтры применяются до резолва comm и сборки JSON. */
   if (!net_filter(e)) {
+    metrics_inc_filtered(FILTER_REASON_NET);
     logging_alert(PASSIBLE_LOG_LEVEL_DEBUG,
                   "{\"msg\":\"event ignore by net_filter\"}");
     return EXIT_OK;
   }
   if (!proc_filter(e)) {
+    metrics_inc_filtered(FILTER_REASON_PROC);
     logging_alert(PASSIBLE_LOG_LEVEL_DEBUG,
                   "{\"msg\":\"event ignore by proc_filter\"}");
     return EXIT_OK;
@@ -165,7 +169,8 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
   } else if (e->pid > 2) {
     char raw_comm[TASK_COMM_LEN];
     if (resolve_proc_name((int)e->pid, raw_comm, sizeof(raw_comm)) == 0) {
-      json_escape(comm, sizeof(comm), raw_comm, strnlen(raw_comm, TASK_COMM_LEN));
+      json_escape(comm, sizeof(comm), raw_comm,
+                  strnlen(raw_comm, TASK_COMM_LEN));
     } else {
       comm[0] = '\0';
     }
@@ -197,11 +202,12 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
     logging_alert(PASSIBLE_LOG_LEVEL_ERROR,
                   "{\"error\":\"detector scan failed\"}");
   } else if (hit > 0) {
+    metrics_inc_alert(det.kind);
     char rule[32] = "";
     char aler_jsonl[768];
     int an = 0;
 
-    if (det.kind == DETECT_HEARTBEAT) {
+    if (det.kind == PASSIBLE_DETECT_HEARTBEAT) {
       snprintf(rule, sizeof(rule), "heartbeat");
       an = snprintf(
           aler_jsonl, sizeof(aler_jsonl),
@@ -209,9 +215,9 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
           "\"uid\":%u,\"proto\":\"%s\",\"dst_ip\":\"%s\",\"dst_port\":%u,"
           "\"severity\":\"critical\",\"rule\":\"min_heartbeat_interval_sec\","
           "\"observed_interval_sec\":%ld,\"count\":%d}",
-          ts, e->pid, comm, e->uid, proto, ip, port,
-          det.observed_interval_sec, det.count);
-    } else if (det.kind == DETECT_SUSPICIOUS_PORT) {
+          ts, e->pid, comm, e->uid, proto, ip, port, det.observed_interval_sec,
+          det.count);
+    } else if (det.kind == PASSIBLE_DETECT_SUSPICIOUS_PORT) {
       snprintf(rule, sizeof(rule), "suspicious_port");
       an = snprintf(aler_jsonl, sizeof(aler_jsonl),
                     "{\"ts\":%s,\"type\":\"suspicious_port\",\"pid\":%u,"
@@ -219,7 +225,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                     "\"dst_ip\":\"%s\",\"dst_port\":%u,"
                     "\"severity\":\"warning\",\"rule\":\"suspicious_ports\"}",
                     ts, e->pid, comm, e->uid, proto, ip, port);
-    } else if (det.kind == DETECT_ENTROPY) {
+    } else if (det.kind == PASSIBLE_DETECT_ENTROPY) {
       snprintf(rule, sizeof(rule), "entropy");
       an = snprintf(aler_jsonl, sizeof(aler_jsonl),
                     "{\"ts\":%s,\"type\":\"entropy\",\"pid\":%u,"
@@ -228,7 +234,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                     "\"severity\":\"high\",\"rule\":\"high_entropy\","
                     "\"payload_len\":%u}",
                     ts, e->pid, comm, e->uid, proto, ip, port, e->payload_len);
-    } else if (det.kind == DETECT_MINING_POOL_PORT) {
+    } else if (det.kind == PASSIBLE_DETECT_MINING_POOL_PORT) {
       snprintf(rule, sizeof(rule), "MINING_POOL_PORT");
       an = snprintf(aler_jsonl, sizeof(aler_jsonl),
                     "{\"ts\":%s,\"type\":\"mining_pool_port\",\"pid\":%u,"
@@ -236,7 +242,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                     "\"dst_ip\":\"%s\",\"dst_port\":%u,"
                     "\"severity\":\"critical\",\"rule\":\"mining_pool_port\"}",
                     ts, e->pid, comm, e->uid, proto, ip, port);
-    } else if (det.kind == DETECT_LONG_LIVED) {
+    } else if (det.kind == PASSIBLE_DETECT_LONG_LIVED) {
       snprintf(rule, sizeof(rule), "long_lived");
       an = snprintf(aler_jsonl, sizeof(aler_jsonl),
                     "{\"ts\":%s,\"type\":\"long_living_connection\","
@@ -246,7 +252,7 @@ int handle_event(void *ctx, void *data, size_t data_sz) {
                     "\"observed_duration_sec\":%ld,\"events\":%d}",
                     ts, e->pid, comm, e->uid, proto, ip, port,
                     det.observed_duration_sec, det.count);
-    } else if (det.kind == DETECT_DNS_TUNNELING) {
+    } else if (det.kind == PASSIBLE_DETECT_DNS_TUNNELING) {
       snprintf(rule, sizeof(rule), "dns_tunneling");
       an = snprintf(aler_jsonl, sizeof(aler_jsonl),
                     "{\"ts\":%s,\"type\":\"dns_tunneling\",\"pid\":%u,"

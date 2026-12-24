@@ -2,6 +2,7 @@
 #include "config.h"
 #include "detector.h"
 #include "logging.h"
+#include "metrics.h"
 #include "netfilter.h"
 #include "procfilter.h"
 #include "server.h"
@@ -113,6 +114,7 @@ int main(int argc, char *argv[]) {
     goto cleanup;
   }
   detector_inited = 1;
+  metrics_init();
 
   if (bpf_loader_init(&conf) != EXIT_OK) {
     goto cleanup;

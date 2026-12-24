@@ -45,6 +45,7 @@ add_executable(passible
   src/detector.c
   src/procfilter.c
   src/server.c
+  src/metrics.c
 )
 
 target_include_directories(passible PRIVATE src)
