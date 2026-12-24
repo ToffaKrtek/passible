@@ -86,9 +86,14 @@ if(PASSIBLE_BUILD_BPF)
 endif()
 
 # --- установка (FHS) ---
+set(SYSTEMD_UNIT_DIR "${CMAKE_INSTALL_LIBDIR}/systemd/system"
+    CACHE PATH "Directory for systemd unit files")
+
 install(TARGETS passible RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/etc/passible/conf.yml.example
         DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/passible)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/packaging/systemd/passible.service
+        DESTINATION ${SYSTEMD_UNIT_DIR})
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/packaging/logrotate/passible.logrotate
         DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/logrotate.d
         RENAME passible)

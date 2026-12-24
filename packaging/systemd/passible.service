@@ -1,0 +1,44 @@
+[Unit]
+Description=passible — пассивный eBPF-профайлер сети L4-L7
+Documentation=man:passible(1) man:passible.conf(5)
+After=network-online.target
+Wants=network-online.target
+# CO-RE требует BTF в ядре.
+ConditionPathExists=/sys/kernel/btf/vmlinux
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/passible -c /etc/passible/conf.yml
+# SIGHUP переоткрывает файл лога (совместимо с logrotate).
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+# Запуск не от root: только минимально необходимые capabilities.
+#   CAP_BPF, CAP_PERFMON  — загрузка и прикрепление eBPF (fentry/kprobe/tracepoint)
+#   CAP_NET_ADMIN         — запас для сетевых хуков
+#   CAP_SYS_RESOURCE      — обход RLIMIT_MEMLOCK на ядрах < 5.11
+# На ядрах без CAP_BPF (< 5.8) замените на CAP_SYS_ADMIN.
+# Пользователь passible создаётся при установке (см. README).
+User=passible
+Group=passible
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_NET_ADMIN CAP_SYS_RESOURCE
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_NET_ADMIN CAP_SYS_RESOURCE
+NoNewPrivileges=yes
+
+# Ограничение файловой системы: читаем конфиг и BTF, пишем только лог.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/log
+
+# Ring buffer и файловые дескрипторы.
+LimitMEMLOCK=infinity
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
