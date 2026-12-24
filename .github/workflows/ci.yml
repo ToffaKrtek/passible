@@ -21,7 +21,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang llvm cmake make pkg-config \
             libbpf-dev libyaml-dev libmicrohttpd-dev libsystemd-dev \
-            bpftool jq clang-format clang-tidy
+            linux-tools-common linux-tools-generic "linux-tools-$(uname -r)" || \
+          sudo apt-get install -y --no-install-recommends \
+            clang llvm cmake make pkg-config \
+            libbpf-dev libyaml-dev libmicrohttpd-dev libsystemd-dev \
+            linux-tools-common linux-tools-generic
+          if ! bpftool version >/dev/null 2>&1; then
+            BPFTOOL_BIN=$(find /usr/lib/linux-tools* -name bpftool -type f | head -n 1)
+            sudo ln -sf "$BPFTOOL_BIN" /usr/local/bin/bpftool
+          fi
 
       - name: Сгенерировать vmlinux.h и BPF-скелет
         run: |
@@ -59,7 +67,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang llvm cmake make pkg-config \
             libbpf-dev libyaml-dev libmicrohttpd-dev libsystemd-dev \
-            bpftool
+            linux-tools-common linux-tools-generic "linux-tools-$(uname -r)" || \
+          sudo apt-get install -y --no-install-recommends \
+            clang llvm cmake make pkg-config \
+            libbpf-dev libyaml-dev libmicrohttpd-dev libsystemd-dev \
+            linux-tools-common linux-tools-generic
+          if ! bpftool version >/dev/null 2>&1; then
+            BPFTOOL_BIN=$(find /usr/lib/linux-tools* -name bpftool -type f | head -n 1)
+            sudo ln -sf "$BPFTOOL_BIN" /usr/local/bin/bpftool
+          fi
 
       - name: Сгенерировать vmlinux.h и BPF-скелет
         run: |
