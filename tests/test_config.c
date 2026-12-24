@@ -1,5 +1,5 @@
-#include "test_framework.h"
 #include "config.h"
+#include "test_framework.h"
 #include "types.h"
 #include <string.h>
 
@@ -66,21 +66,20 @@ static void test_parse_bool_variants(void) {
 static void test_lists_and_blocks(void) {
   tf_begin(__func__);
   passible_config cfg = {0};
-  const char *yaml =
-      "log_file: /tmp/passible_test.log\n"
-      "log_target: file\n"
-      "log_max_size_mb: 32\n"
-      "log_max_files: 2\n"
-      "network:\n"
-      "  ignore_destinations:\n"
-      "    - \"203.0.113.0/24\"\n"
-      "detection:\n"
-      "  trusted_processes: [sshd, nginx]\n"
-      "  suspicious_ports: [4444, 5555]\n"
-      "  capture_payload: true\n"
-      "prometheus:\n"
-      "  enabled: true\n"
-      "  port: 9123\n";
+  const char *yaml = "log_file: /tmp/passible_test.log\n"
+                     "log_target: file\n"
+                     "log_max_size_mb: 32\n"
+                     "log_max_files: 2\n"
+                     "network:\n"
+                     "  ignore_destinations:\n"
+                     "    - \"203.0.113.0/24\"\n"
+                     "detection:\n"
+                     "  trusted_processes: [sshd, nginx]\n"
+                     "  suspicious_ports: [4444, 5555]\n"
+                     "  capture_payload: true\n"
+                     "prometheus:\n"
+                     "  enabled: true\n"
+                     "  port: 9123\n";
   CHECK_INT(EXIT_OK, load_str(yaml, &cfg));
   CHECK_STR("/tmp/passible_test.log", cfg.log_file);
   CHECK_INT(PASSIBLE_LOG_FILE, (int)cfg.log_target);

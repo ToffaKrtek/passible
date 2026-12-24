@@ -251,9 +251,9 @@ int logging_init(const passible_config *conf, const char *log_path_in) {
 
   target = conf->log_target;
   conf_lvl = conf->log_level;
-  max_log_bytes =
-      (conf->log_max_size_mb > 0) ? (off_t)conf->log_max_size_mb * 1024 * 1024
-                                  : 0;
+  max_log_bytes = (conf->log_max_size_mb > 0)
+                      ? (off_t)conf->log_max_size_mb * 1024 * 1024
+                      : 0;
   max_log_files = conf->log_max_files;
   log_path[0] = '\0';
 

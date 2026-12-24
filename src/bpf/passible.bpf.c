@@ -68,8 +68,7 @@ init_event(__u8 proto, __u16 family, __u16 dport, __u64 bytes) {
 
 /* Копирует до MAX_PAYLOAD байт из msg_iter (пользовательский буфер). */
 static __always_inline void capture_payload_from_msg(struct msghdr *msg,
-                                                     __u8 *dst,
-                                                     __u8 *dst_len) {
+                                                     __u8 *dst, __u8 *dst_len) {
   if (!capture_payload)
     return;
   __u8 iter_type = 0;
@@ -134,8 +133,8 @@ init_flow_stats(struct sock *sk) {
 
 /* Создаёт запись потока по данным tracepoint ESTABLISHED, чтобы close
  * всегда мог отправить событие и у него были pid/comm/uid инициатора. */
-static __always_inline void ensure_flow_from_ctx(
-    struct trace_event_raw_inet_sock_set_state *ctx) {
+static __always_inline void
+ensure_flow_from_ctx(struct trace_event_raw_inet_sock_set_state *ctx) {
   __u64 key = (__u64)ctx->skaddr;
   if (bpf_map_lookup_elem(&flows, &key))
     return;
@@ -247,8 +246,7 @@ int BPF_KPROBE(handle_udp_v4, struct sock *sk, struct msghdr *msg, size_t len) {
   if (daddr == 0 || dport_be == 0)
     return 0;
 
-  struct passible_event *e =
-      init_event(IPPROTO_UDP, AF_INET, dport_be, len);
+  struct passible_event *e = init_event(IPPROTO_UDP, AF_INET, dport_be, len);
   if (!e)
     return 0;
   e->dst_ip4 = daddr;
@@ -276,8 +274,7 @@ int BPF_KPROBE(handle_udp_v6, struct sock *sk, struct msghdr *msg, size_t len) {
   if (dport_be == 0)
     return 0;
 
-  struct passible_event *e =
-      init_event(IPPROTO_UDP, AF_INET6, dport_be, len);
+  struct passible_event *e = init_event(IPPROTO_UDP, AF_INET6, dport_be, len);
   if (!e)
     return 0;
 
@@ -288,5 +285,6 @@ int BPF_KPROBE(handle_udp_v6, struct sock *sk, struct msghdr *msg, size_t len) {
   return 0;
 }
 
-/* GPL-compatible: BPF_CORE_READ uses GPL-only helpers (bpf_probe_read_kernel). */
+/* GPL-compatible: BPF_CORE_READ uses GPL-only helpers (bpf_probe_read_kernel).
+ */
 char LICENSE[] SEC("license") = "Dual MIT/GPL";

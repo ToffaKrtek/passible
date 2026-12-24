@@ -4,6 +4,7 @@ project(passible C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -g -O2")
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(PASSIBLE_BUILD_TESTS "Build unit/integration tests" ON)
 option(PASSIBLE_BUILD_BPF "Compile eBPF object and generate skeleton" ON)

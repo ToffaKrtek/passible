@@ -148,12 +148,14 @@ dist-clean: clean
 
 # ===== стиль =====
 fmt:
-	@clang-format -i --style=LLVM src/*.c src/*.h src/bpf/*.c src/bpf/*.h
+	@clang-format -i --style=LLVM src/*.c src/*.h \
+	  src/bpf/passible.bpf.c src/bpf/event.h tests/*.c tests/*.h
 	@echo "✅ clang-format (LLVM) применён"
 
 fmt-check:
 	@clang-format --dry-run --Werror --style=LLVM \
-	  src/*.c src/*.h src/bpf/*.c src/bpf/*.h
+	  src/*.c src/*.h src/bpf/passible.bpf.c src/bpf/event.h \
+	  tests/*.c tests/*.h
 	@echo "✅ стиль соответствует LLVM"
 
 tidy: build

@@ -1,12 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
+#include "metrics.h"
+#include "detector.h"
 #include "types.h"
 #include <bits/time.h>
-#include <time.h>
-#include "detector.h"
-#include "metrics.h"
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 static _Atomic uint64_t events_total;
 static _Atomic uint64_t alert_total[PASSIBLE_DETECT_TYPE__MAX];
@@ -82,10 +82,11 @@ uint64_t metrics_get_filtered_by_index(size_t idx) {
     return 0;
   return atomic_load(&filtered_total[idx]);
 }
-uint64_t metrics_get_uptime_seconds(void) { 
-  if (start_mono_ns == 0) return 0;
+uint64_t metrics_get_uptime_seconds(void) {
+  if (start_mono_ns == 0)
+    return 0;
   uint64_t now = now_mono_ns();
-  return (now >= start_mono_ns) ? (now - start_mono_ns) / 1000000000ULL : 0; 
+  return (now >= start_mono_ns) ? (now - start_mono_ns) / 1000000000ULL : 0;
 }
 const char *metrics_get_build_version(void) { return PASSIBLE_VERSION; }
 const char *metrics_get_build_commit(void) { return PASSIBLE_BUILD_COMMIT; }

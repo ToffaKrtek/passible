@@ -1,6 +1,6 @@
+#include "types.h"
 #include <stddef.h>
 #include <yaml.h>
-#include "types.h"
 
 extern const char *DEFAULT_LOG_FILE;
 extern const char *DEFAULT_CONFIG_FILE;

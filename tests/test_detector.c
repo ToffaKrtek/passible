@@ -1,7 +1,7 @@
-#include "test_framework.h"
 #include "bpf/event.h"
 #include "config.h"
 #include "detector.h"
+#include "test_framework.h"
 #include "types.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -64,7 +64,8 @@ static void test_mining_pool_port(void) {
   cfg.detection.mining_pool_ports_len = 1;
   CHECK_INT(EXIT_OK, detector_init(&cfg));
 
-  struct passible_event e = make_event("xmrig", htons(3333), 1000000000ULL, 200);
+  struct passible_event e =
+      make_event("xmrig", htons(3333), 1000000000ULL, 200);
   detect_result_t res;
   CHECK_INT(1, detector_scan(&e, &res));
   CHECK_INT(PASSIBLE_DETECT_MINING_POOL_PORT, (int)res.kind);
@@ -79,7 +80,8 @@ static void test_mining_check_disabled(void) {
   cfg.detection.enable_mining_pool_check = 0;
   CHECK_INT(EXIT_OK, detector_init(&cfg));
 
-  struct passible_event e = make_event("xmrig", htons(3333), 1000000000ULL, 200);
+  struct passible_event e =
+      make_event("xmrig", htons(3333), 1000000000ULL, 200);
   detect_result_t res;
   CHECK_INT(0, detector_scan(&e, &res));
 
@@ -175,8 +177,8 @@ static void test_long_lived(void) {
   detect_result_t res;
   int hit = 0;
   for (int i = 0; i < 5 && !hit; i++) {
-    struct passible_event e =
-        make_event("tunnel", htons(8443), (uint64_t)(i + 1) * 5000000000ULL, 400);
+    struct passible_event e = make_event(
+        "tunnel", htons(8443), (uint64_t)(i + 1) * 5000000000ULL, 400);
     hit = detector_scan(&e, &res);
   }
   CHECK_INT(1, hit);
@@ -219,7 +221,8 @@ static void test_entropy_check(void) {
   CHECK_INT(EXIT_OK, detector_init(&cfg));
 
   /* Псевдослучайные байты → энтропия близка к 8 бит. */
-  struct passible_event e = make_event("dropper", htons(8443), 1000000000ULL, 600);
+  struct passible_event e =
+      make_event("dropper", htons(8443), 1000000000ULL, 600);
   unsigned seed = 12345u;
   for (int i = 0; i < MAX_PAYLOAD; i++) {
     seed = seed * 1103515245u + 12345u;

@@ -69,8 +69,7 @@ void tf_tmp_path(char *out, size_t out_sz, const char *suffix) {
   if (suffix && suffix[0]) {
     snprintf(out, out_sz, "%s%s", tmpl, suffix);
     if (rename(tmpl, out) != 0) {
-      fprintf(stderr, "тест: rename %s не удался: %s\n", out,
-              strerror(errno));
+      fprintf(stderr, "тест: rename %s не удался: %s\n", out, strerror(errno));
       unlink(tmpl);
       exit(1);
     }

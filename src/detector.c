@@ -1,15 +1,15 @@
-#include <stdatomic.h>
-#include <sys/socket.h>
-#include "bpf/event.h"
 #include "detector.h"
+#include "bpf/event.h"
 #include "types.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <netinet/in.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 
 #define HEARTBEAT_COUNT_FOR_DETECT 3
@@ -134,7 +134,8 @@ static void evict_stale_or_oldest(time_t now) {
       oldest_idx = i;
     }
   }
-  if (atomic_load(&active_entries_atomic) >= MAX_CONNECTIONS && oldest_idx < TABLE_CAPACITY) {
+  if (atomic_load(&active_entries_atomic) >= MAX_CONNECTIONS &&
+      oldest_idx < TABLE_CAPACITY) {
     table[oldest_idx].in_use = 0;
     table[oldest_idx].deleted = 1;
     atomic_fetch_sub(&active_entries_atomic, 1);

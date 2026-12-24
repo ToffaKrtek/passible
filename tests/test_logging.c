@@ -1,5 +1,5 @@
-#include "test_framework.h"
 #include "logging.h"
+#include "test_framework.h"
 #include "types.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,12 +104,12 @@ static void test_alert_aggregation(void) {
   cfg.log_file = strdup(path);
   CHECK_INT(EXIT_OK, logging_init(&cfg, path));
 
-  uint64_t key = logging_dedup_key("suspicious_ports", "curl", "203.0.113.7",
-                                   4444);
+  uint64_t key =
+      logging_dedup_key("suspicious_ports", "curl", "203.0.113.7", 4444);
   CHECK(key != 0);
   /* Ключ детерминирован. */
-  CHECK_INT(key, logging_dedup_key("suspicious_ports", "curl", "203.0.113.7",
-                                   4444));
+  CHECK_INT(key,
+            logging_dedup_key("suspicious_ports", "curl", "203.0.113.7", 4444));
 
   const char *alert = "{\"type\":\"suspicious_port\",\"comm\":\"curl\"}";
   logging_alert_agg(PASSIBLE_LOG_LEVEL_WARNING, key, alert);
@@ -159,7 +159,8 @@ static void test_stderr_target(void) {
   CHECK(1);
 }
 
-/* Ротация: при log_max_size_mb=1 файл не растёт бесконечно, архив .1 появляется. */
+/* Ротация: при log_max_size_mb=1 файл не растёт бесконечно, архив .1
+ * появляется. */
 static void test_rotation_by_size(void) {
   tf_begin(__func__);
   char path[] = "/tmp/passible_test_XXXXXX.log";
@@ -179,7 +180,8 @@ static void test_rotation_by_size(void) {
   char line[160];
   for (int i = 0; i < 25000; i++)
     snprintf(line, sizeof(line),
-             "{\"seq\":%d,\"pad\":\"000000000000000000000000000000000000\"}", i);
+             "{\"seq\":%d,\"pad\":\"000000000000000000000000000000000000\"}",
+             i);
   for (int i = 0; i < 25000; i++)
     logging_alert(PASSIBLE_LOG_LEVEL_INFO, line);
   logging_flush();

@@ -1,4 +1,3 @@
-#include "test_framework.h"
 #include "bpf/event.h"
 #include "config.h"
 #include "detector.h"
@@ -7,6 +6,7 @@
 #include "metrics.h"
 #include "netfilter.h"
 #include "procfilter.h"
+#include "test_framework.h"
 #include "types.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>

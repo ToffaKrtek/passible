@@ -86,8 +86,7 @@ static int parse_string_list(yaml_document_t *doc, yaml_node_t *seq,
                              char ***out_arr, size_t *out_len) {
   if (!seq || seq->type != YAML_SEQUENCE_NODE)
     return EXIT_OK;
-  size_t count =
-      seq->data.sequence.items.top - seq->data.sequence.items.start;
+  size_t count = seq->data.sequence.items.top - seq->data.sequence.items.start;
   if (count == 0) {
     *out_len = 0;
     return EXIT_OK;
@@ -121,8 +120,7 @@ static int parse_int_list(yaml_document_t *doc, yaml_node_t *seq, int **out_arr,
                           size_t *out_len) {
   if (!seq || seq->type != YAML_SEQUENCE_NODE)
     return EXIT_OK;
-  size_t count =
-      seq->data.sequence.items.top - seq->data.sequence.items.start;
+  size_t count = seq->data.sequence.items.top - seq->data.sequence.items.start;
   if (count == 0) {
     *out_len = 0;
     return EXIT_OK;
@@ -263,8 +261,8 @@ static int validate_config(const passible_config *cfg) {
   for (size_t i = 0; i < cfg->detection.suspicious_ports_len; i++) {
     int p = cfg->detection.suspicious_ports[i];
     if (p <= 0 || p > 65535) {
-      passible_err("detection.suspicious_ports[%zu] = %d вне диапазона 1..65535.",
-                   i, p);
+      passible_err(
+          "detection.suspicious_ports[%zu] = %d вне диапазона 1..65535.", i, p);
       ok = 0;
     }
   }
@@ -344,8 +342,7 @@ int config_load(const char *path, passible_config *out) {
 
   yaml_node_t *root = yaml_document_get_root_node(&document);
   if (!root || root->type != YAML_MAPPING_NODE) {
-    passible_err("в конфиге '%s' ожидался YAML-словарь верхнего уровня.",
-                 path);
+    passible_err("в конфиге '%s' ожидался YAML-словарь верхнего уровня.", path);
     passible_hint("пустой файл допустим: используйте встроенные значения по "
                   "умолчанию или скопируйте etc/passible/conf.yml.example.");
     goto cleanup;
@@ -479,8 +476,7 @@ void print_config(passible_config *conf) {
           conf->detection.heartbeat_min_repeats);
   fprintf(stderr, "  Enable entropy check: %d\n",
           (int)conf->detection.enable_entropy_check);
-  fprintf(stderr, "  Max entropy: %d\n",
-          (int)conf->detection.max_entropy);
+  fprintf(stderr, "  Max entropy: %d\n", (int)conf->detection.max_entropy);
   fprintf(stderr, "  Trusted processes:\n");
   for (size_t i = 0; i < conf->detection.trusted_processes_len; i++) {
     char *dest = conf->detection.trusted_processes[i];

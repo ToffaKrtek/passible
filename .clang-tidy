@@ -1,0 +1,30 @@
+---
+# Конфигурация clang-tidy для passible.
+# Базовый набор: анализатор ошибок, потенциальные баги, производительность.
+# -clang-analyzer-unix.Malloc: ложное срабатывание на сгенерированном
+# passible.skel.h (bpf_object__destroy_skeleton освобождает память).
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  performance-*,
+  portability-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -clang-analyzer-unix.Malloc,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-branch-clone,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-macro-parentheses,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-unhandled-code-paths,
+  -bugprone-unchecked-string-to-number-conversion,
+  -bugprone-switch-missing-default-case,
+  -bugprone-signed-bitwise,
+  -bugprone-reserved-identifier,
+  -performance-no-int-to-ptr,
+  -portability-simd-intrinsics
+# Проверяем заголовки только из src/ (сгенерированные src/bpf/*.h не трогаем).
+HeaderFilterRegex: 'src/[^/]+\.h'
+FormatStyle: LLVM
+WarningsAsErrors: ''

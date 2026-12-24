@@ -130,9 +130,8 @@ int passible_check_bpf_env(void) {
                             (1ULL << PASSIBLE_CAP_PERFMON))) != 0;
     int have_admin = (caps & (1ULL << PASSIBLE_CAP_SYS_ADMIN)) != 0;
     if (geteuid() != 0 && !have_bpf && !have_admin) {
-      passible_err(
-          "недостаточно привилегий для загрузки eBPF-программы "
-          "(нет CAP_BPF/CAP_PERFMON и нет CAP_SYS_ADMIN).");
+      passible_err("недостаточно привилегий для загрузки eBPF-программы "
+                   "(нет CAP_BPF/CAP_PERFMON и нет CAP_SYS_ADMIN).");
       passible_hint("запустите от root (sudo passible ...) или выдайте "
                     "демону capabilities:\n"
                     "  sudo setcap cap_bpf,cap_perfmon,cap_net_admin,"
@@ -151,10 +150,11 @@ int passible_check_bpf_env(void) {
   struct rlimit rl;
   if (getrlimit(RLIMIT_MEMLOCK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY &&
       rl.rlim_cur < (64ULL << 20)) {
-    passible_warn(
-        "RLIMIT_MEMLOCK = %llu KiB, этого мало для ring buffer на ядрах < 5.11.",
-        (unsigned long long)(rl.rlim_cur / 1024ULL));
-    passible_hint("увеличьте лимит: ulimit -l 64 или LimitMEMLOCK= in systemd.");
+    passible_warn("RLIMIT_MEMLOCK = %llu KiB, этого мало для ring buffer на "
+                  "ядрах < 5.11.",
+                  (unsigned long long)(rl.rlim_cur / 1024ULL));
+    passible_hint(
+        "увеличьте лимит: ulimit -l 64 или LimitMEMLOCK= in systemd.");
   }
 
   return PASSIBLE_EXIT_OK;

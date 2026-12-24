@@ -9,15 +9,15 @@
  * EXIT_OK/EXIT_FAIL/EXIT_WITH_ERROR из types.h остаются внутренним
  * соглашением модулей; ниже — коды, которые видит shell/systemd. */
 #define PASSIBLE_EXIT_OK 0
-#define PASSIBLE_EXIT_USAGE 2       /* неверные аргументы командной строки */
-#define PASSIBLE_EXIT_CONFIG 3      /* конфиг не найден или не разобран */
-#define PASSIBLE_EXIT_IO 4          /* лог/порт недоступны */
-#define PASSIBLE_EXIT_PRIV 5        /* не хватает привилегий/capabilities */
-#define PASSIBLE_EXIT_BPF 6         /* ядро/BTF/eBPF недоступны */
-#define PASSIBLE_EXIT_INTERNAL 7    /* неклассифицированная ошибка */
+#define PASSIBLE_EXIT_USAGE 2    /* неверные аргументы командной строки */
+#define PASSIBLE_EXIT_CONFIG 3   /* конфиг не найден или не разобран */
+#define PASSIBLE_EXIT_IO 4       /* лог/порт недоступны */
+#define PASSIBLE_EXIT_PRIV 5     /* не хватает привилегий/capabilities */
+#define PASSIBLE_EXIT_BPF 6      /* ядро/BTF/eBPF недоступны */
+#define PASSIBLE_EXIT_INTERNAL 7 /* неклассифицированная ошибка */
 
 #if defined(__GNUC__) || defined(__clang__)
-#define PASSIBLE_PRINTF_LIKE(fmt_idx, first)                               \
+#define PASSIBLE_PRINTF_LIKE(fmt_idx, first)                                   \
   __attribute__((format(printf, fmt_idx, first)))
 #else
 #define PASSIBLE_PRINTF_LIKE(fmt_idx, first)

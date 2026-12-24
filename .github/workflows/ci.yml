@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Сборка, тесты, стиль, clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Установить зависимости
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang llvm cmake make pkg-config \
+            libbpf-dev libyaml-dev libmicrohttpd-dev libsystemd-dev \
+            bpftool jq clang-format clang-tidy
+
+      - name: Сгенерировать vmlinux.h и BPF-скелет
+        run: |
+          mkdir -p build
+          bpftool btf dump file /sys/kernel/btf/vmlinux format c \
+            > src/bpf/vmlinux.h
+          clang -g -O2 -target bpf -D__TARGET_ARCH_x86 \
+            -I src/bpf -c src/bpf/passible.bpf.c -o build/passible.bpf.o
+          bpftool gen skeleton build/passible.bpf.o \
+            > src/bpf/passible.skel.h
+
+      - name: Сборка
+        run: |
+          cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build -j"$(nproc)"
+
+      - name: Тесты (CTest)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Проверка стиля (clang-format)
+        run: make fmt-check
+
+      - name: Статический анализ (clang-tidy)
+        run: make tidy
+
+  sanitizers:
+    name: ASan + UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Установить зависимости
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang llvm cmake make pkg-config \
+            libbpf-dev libyaml-dev libmicrohttpd-dev libsystemd-dev \
+            bpftool
+
+      - name: Сгенерировать vmlinux.h и BPF-скелет
+        run: |
+          mkdir -p build
+          bpftool btf dump file /sys/kernel/btf/vmlinux format c \
+            > src/bpf/vmlinux.h
+          clang -g -O2 -target bpf -D__TARGET_ARCH_x86 \
+            -I src/bpf -c src/bpf/passible.bpf.c -o build/passible.bpf.o
+          bpftool gen skeleton build/passible.bpf.o \
+            > src/bpf/passible.skel.h
+
+      - name: Сборка с ASan/UBSan
+        run: |
+          cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DPASSIBLE_BUILD_BPF=OFF
+          cmake --build build-asan -j"$(nproc)"
+
+      - name: Тесты под санитайзерами
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build-asan --output-on-failure
