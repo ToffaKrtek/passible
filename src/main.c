@@ -1,6 +1,7 @@
 #include "bpf_loader.h"
 #include "config.h"
 #include "detector.h"
+#include "error.h"
 #include "logging.h"
 #include "metrics.h"
 #include "netfilter.h"
@@ -12,22 +13,26 @@
 #include <stdio.h>
 #include <string.h>
 
-#define APP_VERSION "0.1.0"
+#define APP_VERSION PASSIBLE_VERSION
 
 static void print_usage(const char *prog_name) {
   printf("Usage: %s [OPTIONS]\n"
          "Options:\n"
          "  -c, --config <path> Path to configuration file (default: %s)\n"
          "  -l, --logpath <path> Path to log file (default: %s)\n"
-         "  -d, --debug  Show debug output\n"
+         "  -d, --debug  Show debug output (log_level=debug, dump config)\n"
          "  -h, --help  Show this help message and exit\n"
-         "  -v, --version Show version information\n",
+         "  -v, --version Show version information\n"
+         "\n"
+         "Exit codes:\n"
+         "  0 success, 2 bad usage, 3 bad config, 4 I/O error (log/port),\n"
+         "  5 not enough privileges, 6 kernel/BTF/eBPF problem, 7 internal\n",
          prog_name, DEFAULT_CONFIG_FILE, DEFAULT_LOG_FILE);
 }
 
 int main(int argc, char *argv[]) {
   const char *config_path = DEFAULT_CONFIG_FILE;
-  const char *log_path = DEFAULT_LOG_FILE;
+  const char *log_path = NULL;
   int log_path_set = 0;
   int opt;
   int is_debug = 0;
@@ -51,21 +56,22 @@ int main(int argc, char *argv[]) {
       break;
     case 'h':
       print_usage(argv[0]);
-      return EXIT_OK;
+      return PASSIBLE_EXIT_OK;
     case 'v':
-      printf("passible version %s\n", APP_VERSION);
-      return EXIT_OK;
+      printf("passible %s\n", APP_VERSION);
+      return PASSIBLE_EXIT_OK;
     case '?':
     default:
       print_usage(argv[0]);
-      return EXIT_FAIL;
+      return PASSIBLE_EXIT_USAGE;
     }
   }
 
   passible_config conf;
   if (config_load(config_path, &conf) != EXIT_OK) {
-    fprintf(stderr, "passible: failed to load config '%s'\n", config_path);
-    return EXIT_FAIL;
+    passible_hint("проверьте синтаксис: yamllint %s (или passible -d %s).",
+                  config_path, config_path);
+    return PASSIBLE_EXIT_CONFIG;
   }
   if (is_debug) {
     print_config(&conf);
@@ -78,50 +84,57 @@ int main(int argc, char *argv[]) {
   int detector_inited = 0;
   int bpf_inited = 0;
   int server_inited = 0;
-  int status = EXIT_FAIL;
+  int status = PASSIBLE_EXIT_INTERNAL;
 
   const char *effective_log_path = log_path_set ? log_path : conf.log_file;
+
   errno = 0;
   if (logging_init(&conf, effective_log_path) != EXIT_OK) {
-    int log_err = errno;
-    fprintf(stderr, "passible: failed to initialize logging (%s): %s\n",
-            effective_log_path ? effective_log_path : "(null)",
-            log_err ? strerror(log_err) : "unknown error");
-    if (log_err == EACCES || log_err == EPERM) {
-      fprintf(stderr,
-              "passible: hint: check permissions on the log file; a file "
-              "created by another user in /tmp cannot be opened by root "
-              "(fs.protected_regular). Remove it or use /var/log.\n");
-    }
+    status = PASSIBLE_EXIT_IO;
     goto cleanup;
   }
   logging_inited = 1;
 
   if (netfilter_init(&conf) != EXIT_OK) {
-    fprintf(stderr, "passible: failed to initialize netfilter\n");
+    passible_err("не удалось инициализировать сетевые фильтры.");
+    passible_hint("проверьте секцию network: невалидный CIDR в "
+                  "ignore_destinations роняет запуск.");
+    status = PASSIBLE_EXIT_CONFIG;
     goto cleanup;
   }
   netfilter_inited = 1;
 
   if (procfilter_init(&conf) != EXIT_OK) {
-    fprintf(stderr, "passible: failed to initialize procfilter\n");
+    passible_err("не удалось инициализировать фильтр процессов.");
+    status = PASSIBLE_EXIT_CONFIG;
     goto cleanup;
   }
   procfilter_inited = 1;
 
   if (detector_init(&conf) != EXIT_OK) {
-    fprintf(stderr, "passible: failed to initialize detector\n");
+    passible_err("не удалось инициализировать детектор аномалий.");
+    passible_hint("проверьте секцию detection: ports, интервалы, пороги.");
+    status = PASSIBLE_EXIT_CONFIG;
     goto cleanup;
   }
   detector_inited = 1;
   metrics_init();
 
+  /* Ядро/BTF/capabilities проверяем до загрузки программы — иначе
+   * libbpf печатает непрозрачный EINVAL. */
+  bpf_loader_libbpf_setup();
+  status = passible_check_bpf_env();
+  if (status != PASSIBLE_EXIT_OK)
+    goto cleanup;
+
   if (bpf_loader_init(&conf) != EXIT_OK) {
+    status = PASSIBLE_EXIT_BPF;
     goto cleanup;
   }
   bpf_inited = 1;
 
   if (server_init(&conf, 0) != EXIT_OK) {
+    status = PASSIBLE_EXIT_IO;
     goto cleanup;
   }
   server_inited = 1;

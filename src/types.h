@@ -75,6 +75,8 @@ typedef struct {
   passible_log_target log_target;
   char *log_file;
   passible_log_level log_level; // 0=error, 1=warning, 2=info, 3=debug
+  int log_max_size_mb;          // 0 = без ограничения размера
+  int log_max_files;            // число архивов при ротации
   passible_network_config network;
   passible_detection_config detection;
   passible_prometheus_config prometheus;

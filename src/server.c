@@ -1,4 +1,5 @@
 #include "server.h"
+#include "error.h"
 #include "metrics.h"
 #include "types.h"
 #include <arpa/inet.h>
@@ -165,24 +166,29 @@ request_handler(void *cls, struct MHD_Connection *connection, const char *url,
 }
 
 int server_init(const passible_config *conf, uint16_t port) {
-  if (!conf)
+  if (!conf) {
+    passible_err("server_init: конфигурация не передана.");
     return EXIT_WITH_ERROR;
+  }
   if (!conf->prometheus.enabled)
     return EXIT_OK;
-  if (http_daemon != NULL)
+  if (http_daemon != NULL) {
+    passible_err("HTTP-сервер уже запущен.");
     return EXIT_FAIL;
+  }
 
   uint16_t listen_port = port;
   if (conf->prometheus.port > 0) {
     if (conf->prometheus.port > 65535) {
-      fprintf(stderr, "passible: invalid prometheus.port %d\n",
-              conf->prometheus.port);
+      passible_err("prometheus.port = %d вне диапазона 1..65535.",
+                   conf->prometheus.port);
       return EXIT_WITH_ERROR;
     }
     listen_port = (uint16_t)conf->prometheus.port;
   }
   if (listen_port == 0) {
-    fprintf(stderr, "passible: prometheus.port is not set\n");
+    passible_err("prometheus.enabled: true, но prometheus.port не задан.");
+    passible_hint("укажите порт, например: prometheus.port: 9090.");
     return EXIT_WITH_ERROR;
   }
 
@@ -196,8 +202,11 @@ int server_init(const passible_config *conf, uint16_t port) {
                        listen_port, NULL, NULL, &request_handler, NULL,
                        MHD_OPTION_SOCK_ADDR, &listen_addr, MHD_OPTION_END);
   if (http_daemon == NULL) {
-    fprintf(stderr, "passible: failed to start HTTP server on 127.0.0.1:%u\n",
-            (unsigned)listen_port);
+    passible_err("не удалось запустить HTTP-сервер на 127.0.0.1:%u.",
+                 (unsigned)listen_port);
+    passible_hint("порт занят или недоступен; проверьте: ss -ltnp | grep %u, "
+                  "либо измените prometheus.port.",
+                  (unsigned)listen_port);
     return EXIT_WITH_ERROR;
   }
   return EXIT_OK;

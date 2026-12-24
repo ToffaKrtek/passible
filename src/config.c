@@ -1,4 +1,6 @@
 #include "config.h"
+#include "bpf/event.h"
+#include "error.h"
 #include "log_level.h"
 #include "types.h"
 #include <ctype.h>
@@ -233,12 +235,91 @@ static void parse_prometheus_block(yaml_document_t *doc, yaml_node_t *block,
   }
 }
 
+/* Проверяет согласованность значений; печатает диагностику и возвращает 0,
+ * если конфиг непригоден к работе. */
+static int validate_config(const passible_config *cfg) {
+  int ok = 1;
+
+  if (cfg->log_target == PASSIBLE_LOG_FILE &&
+      (!cfg->log_file || cfg->log_file[0] == '\0')) {
+    passible_err("log_target: file требует непустой log_file.");
+    ok = 0;
+  }
+  if (cfg->log_max_size_mb < 0 || cfg->log_max_files < 0) {
+    passible_err("log_max_size_mb/log_max_files должны быть >= 0.");
+    ok = 0;
+  }
+
+  if (cfg->prometheus.enabled) {
+    if (cfg->prometheus.port <= 0 || cfg->prometheus.port > 65535) {
+      passible_err("prometheus.enabled: true, но port = %d вне диапазона "
+                   "1..65535.",
+                   cfg->prometheus.port);
+      passible_hint("укажите prometheus.port, например 9090.");
+      ok = 0;
+    }
+  }
+
+  for (size_t i = 0; i < cfg->detection.suspicious_ports_len; i++) {
+    int p = cfg->detection.suspicious_ports[i];
+    if (p <= 0 || p > 65535) {
+      passible_err("detection.suspicious_ports[%zu] = %d вне диапазона 1..65535.",
+                   i, p);
+      ok = 0;
+    }
+  }
+  for (size_t i = 0; i < cfg->detection.mining_pool_ports_len; i++) {
+    int p = cfg->detection.mining_pool_ports[i];
+    if (p <= 0 || p > 65535) {
+      passible_err("detection.mining_pool_ports[%zu] = %d вне диапазона "
+                   "1..65535.",
+                   i, p);
+      ok = 0;
+    }
+  }
+
+  if (cfg->detection.min_heartbeat_interval_sec < 0) {
+    passible_err("min_heartbeat_interval_sec должен быть >= 0.");
+    ok = 0;
+  }
+  if (cfg->detection.heartbeat_jitter_pct < 0 ||
+      cfg->detection.heartbeat_jitter_pct > 100) {
+    passible_err("heartbeat_jitter_pct = %d вне диапазона 0..100.",
+                 cfg->detection.heartbeat_jitter_pct);
+    ok = 0;
+  }
+  if (cfg->detection.heartbeat_min_repeats < 1) {
+    passible_err("heartbeat_min_repeats должен быть >= 1.");
+    ok = 0;
+  }
+  /* log2(MAX_PAYLOAD) = 7 бит — больше не бывает при capture_payload. */
+  if (cfg->detection.max_entropy > 8) {
+    passible_warn("max_entropy = %d недостижим: payload ограничен %d байт "
+                  "(максимум 7 бит), порог будет фактически 7.",
+                  cfg->detection.max_entropy, MAX_PAYLOAD);
+  }
+  if (cfg->detection.enable_entropy_check && !cfg->detection.capture_payload) {
+    passible_warn("enable_entropy_check: true при capture_payload: false — "
+                  "энтропия payload не вычисляется.");
+  }
+
+  return ok;
+}
+
 int config_load(const char *path, passible_config *out) {
   if (!path || !out)
     return EXIT_WITH_ERROR;
   FILE *fh = fopen(path, "r");
-  if (fh == NULL)
+  if (fh == NULL) {
+    int err = errno;
+    passible_err("не удалось открыть конфиг '%s': %s.", path,
+                 passible_strerror(err));
+    if (err == ENOENT)
+      passible_hint("укажите путь через -c <path> или скопируйте пример: "
+                    "sudo install -Dm644 etc/passible/conf.yml.example "
+                    "/etc/passible/conf.yml");
     return EXIT_WITH_ERROR;
+  }
 
   yaml_parser_t parser;
   yaml_document_t document;
@@ -248,17 +329,25 @@ int config_load(const char *path, passible_config *out) {
 
   if (!yaml_parser_initialize(&parser)) {
     fclose(fh);
+    passible_err("не удалось инициализировать YAML-парсер.");
     return EXIT_WITH_ERROR;
   }
   parser_initialized = 1;
   yaml_parser_set_input_file(&parser, fh);
   if (yaml_parser_load(&parser, &document) != 1) {
+    passible_err("синтаксическая ошибка в конфиге '%s': %s (строка %d).", path,
+                 parser.problem ? parser.problem : "неизвестная ошибка",
+                 parser.problem_mark.line + 1);
     goto cleanup;
   }
   document_loaded = 1;
 
   yaml_node_t *root = yaml_document_get_root_node(&document);
   if (!root || root->type != YAML_MAPPING_NODE) {
+    passible_err("в конфиге '%s' ожидался YAML-словарь верхнего уровня.",
+                 path);
+    passible_hint("пустой файл допустим: используйте встроенные значения по "
+                  "умолчанию или скопируйте etc/passible/conf.yml.example.");
     goto cleanup;
   }
 
@@ -268,6 +357,8 @@ int config_load(const char *path, passible_config *out) {
     goto cleanup;
   out->log_level = PASSIBLE_LOG_LEVEL_ERROR;
   out->log_target = PASSIBLE_LOG_STDERR;
+  out->log_max_size_mb = 100;
+  out->log_max_files = 5;
   out->network.ignore_localhost = 1;
   out->network.ignore_private_networks = 1;
   out->detection.min_heartbeat_interval_sec = 20;
@@ -315,9 +406,20 @@ int config_load(const char *path, passible_config *out) {
         out->log_level = get_log_level((char *)s);
       } else if (strcmp(key, "log_target") == 0) {
         out->log_target = get_log_target(s);
+      } else if (strcmp(key, "log_max_size_mb") == 0) {
+        int v = 0;
+        if (parse_int_node(value_node, &v) && v >= 0)
+          out->log_max_size_mb = v;
+      } else if (strcmp(key, "log_max_files") == 0) {
+        int v = 0;
+        if (parse_int_node(value_node, &v) && v >= 0 && v <= 1024)
+          out->log_max_files = v;
       }
     }
   }
+
+  if (!validate_config(out))
+    goto cleanup;
 
   rc = EXIT_OK;
 
@@ -352,6 +454,9 @@ void config_free(passible_config *cfg) {
 void print_config(passible_config *conf) {
   fprintf(stderr, "Log file: %s\n", conf->log_file ? conf->log_file : "(null)");
   fprintf(stderr, "Log level: %d\n", (int)conf->log_level);
+  fprintf(stderr, "Log target: %d\n", (int)conf->log_target);
+  fprintf(stderr, "Log max size: %d(MB), max files: %d\n",
+          conf->log_max_size_mb, conf->log_max_files);
 
   // NETWORK
   fprintf(stderr, "Network:\n");
