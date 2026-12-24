@@ -1,0 +1,142 @@
+.TH PASSIBLE.CONF 5 "2026-12-24" "passible 0.1" "File Formats"
+.SH NAME
+passible.conf \- конфигурация passible
+.SH DESCRIPTION
+Конфигурация
+.B passible
+— YAML-файл, по умолчанию
+.IR /etc/passible/conf.yml .
+Все ключи необязательны; незаданные берут значения по умолчанию.
+Булевы значения: \fBtrue/false\fR, \fByes/no\fR, \fBon/off\fR, \fB1/0\fR.
+.PP
+Пример со всеми ключами и комментариями:
+.I /etc/passible/conf.yml.example.
+.SH ЛОГИРОВАНИЕ
+.TP
+.B log_file
+Путь к JSONL-логу при \fBlog_target: file\fR. По умолчанию
+.I /var/log/passible.log.
+.TP
+.B log_level
+Уровень детализации: \fBerror\fR, \fBwarning\fR, \fBinfo\fR, \fBdebug\fR.
+По умолчанию \fBerror\fR.
+.TP
+.B log_target
+Куда писать: \fBfile\fR, \fBjournald\fR, \fBstderr\fR, \fBnull\fR.
+По умолчанию \fBstderr\fR.
+.TP
+.B log_max_size_mb
+Порог размера файла лога в мегабайтах для встроенной ротации.
+По умолчанию 100. Значение 0 отключает встроенную ротацию.
+.TP
+.B log_max_files
+Число архивных файлов при ротации (\fIlog.1\fR ... \fIlog.N\fR).
+По умолчанию 5. Значение 0 — архивы не хранить.
+.SH СЕТЬ
+.TP
+.B network.ignore_localhost
+Игнорировать \fI127.0.0.0/8\fR и \fI::1\fR. По умолчанию true.
+.TP
+.B network.ignore_private_networks
+Игнорировать \fI10/8\fR, \fI172.16/12\fR, \fI192.168/16\fR,
+\fI169.254/16\fR, \fIfe80::/10\fR, \fIfc00::/7\fR. По умолчанию true.
+.TP
+.B network.ignore_public_dns
+Игнорировать известные публичные DNS-резолверы. По умолчанию true.
+.TP
+.B network.ignore_destinations
+Список CIDR или одиночных адресов, которые не нужно отслеживать.
+Невалидные CIDR пропускаются с предупреждением.
+.SH ДЕТЕКТОРЫ
+.TP
+.B detection.trusted_processes
+Список имён процессов (\fBcomm\fR), события которых подавляются.
+Сравнение точное.
+.TP
+.B detection.suspicious_ports
+Список портов назначения, подключение к которым считается подозрительным.
+.TP
+.B detection.min_heartbeat_interval_sec
+Минимальный интервал между переподключениями для heartbeat-детектора, сек.
+По умолчанию 20.
+.TP
+.B detection.heartbeat_jitter_pct
+Допустимое отклонение интервала, %. По умолчанию 20.
+.TP
+.B detection.heartbeat_min_repeats
+Число повторов для срабатывания heartbeat-детектора. По умолчанию 3.
+.TP
+.B detection.enable_entropy_check
+Включить проверку энтропии payload. Имеет смысл только при
+\fBcapture_payload: true\fR. По умолчанию false.
+.TP
+.B detection.max_entropy
+Порог энтропии payload. По умолчанию 6.
+.TP
+.B detection.enable_mining_pool_check
+Проверять подключения к портам майнинг-пулов. По умолчанию true.
+.TP
+.B detection.mining_pool_ports
+Список портов майнинг-пулов. Если не задан, используется встроенный.
+.TP
+.B detection.enable_long_lived_check
+Включить детектор долгоживущих соединений. По умолчанию false.
+.TP
+.B detection.long_lived_min_duration_sec
+Минимальная длительность соединения, сек. По умолчанию 300.
+.TP
+.B detection.long_lived_min_events
+Минимальное число событий для детектора. По умолчанию 10.
+.TP
+.B detection.enable_dns_tunneling_check
+Включить детектор DNS-туннелирования. По умолчанию false.
+.TP
+.B detection.dns_tunnel_min_queries
+Минимальное число запросов в окне. По умолчанию 50.
+.TP
+.B detection.dns_tunnel_window_sec
+Размер окна, сек. По умолчанию 60.
+.TP
+.B detection.capture_payload
+Собирать первые 128 байт payload (MAX_PAYLOAD). По умолчанию false.
+.SH PROMETHEUS
+.TP
+.B prometheus.enabled
+Поднять HTTP-сервер \fI/metrics\fR и \fI/healthz\fR на \fI127.0.0.1\fR.
+По умолчанию false.
+.TP
+.B prometheus.port
+Порт сервера (1-65535). Обязателен при \fBprometheus.enabled: true\fR.
+.SH EXAMPLES
+.RS 4
+.nf
+log_file: /var/log/passible.log
+log_level: info
+log_target: file
+log_max_size_mb: 100
+log_max_files: 5
+
+network:
+  ignore_localhost: true
+  ignore_private_networks: true
+  ignore_public_dns: true
+  ignore_destinations: ["10.0.0.0/8"]
+
+detection:
+  trusted_processes: [sshd, nginx]
+  suspicious_ports: [4444, 5555]
+  min_heartbeat_interval_sec: 20
+  heartbeat_jitter_pct: 20
+  heartbeat_min_repeats: 3
+  enable_mining_pool_check: true
+  capture_payload: false
+
+prometheus:
+  enabled: true
+  port: 9090
+.fi
+.RE
+.SH SEE ALSO
+.BR passible (1),
+.I README.md
+в репозитории.

@@ -104,4 +104,8 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/packaging/systemd/passible.service
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/packaging/logrotate/passible.logrotate
         DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/logrotate.d
         RENAME passible)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/man/passible.1
+        DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/man/passible.conf.5
+        DESTINATION ${CMAKE_INSTALL_MANDIR}/man5)
 

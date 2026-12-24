@@ -1,0 +1,145 @@
+.TH PASSIBLE 1 "2026-12-24" "passible 0.1" "User Commands"
+.SH NAME
+passible \- пассивный eBPF-профайлер сети L4-L7
+.SH SYNOPSIS
+.B passible
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B passible
+— демон, который пассивно наблюдает за исходящими сетевыми соединениями
+хоста с помощью eBPF, применяет правила из конфигурации и пишет события и
+алерты в JSONL-лог, а также (опционально) экспортирует метрики в формате
+Prometheus.
+.PP
+Требуется Linux с ядром не ниже 5.8 и поддержкой BTF
+(\fI/sys/kernel/btf/vmlinux\fR). Для загрузки eBPF-программы нужны
+привилегии: запуск от root либо capabilities
+\fBCAP_BPF\fR, \fBCAP_PERFMON\fR, \fBCAP_NET_ADMIN\fR, \fBCAP_SYS_RESOURCE\fR.
+.PP
+По умолчанию payload не перехватывается: в лог попадают только метаданные
+соединения (pid, comm, uid, протокол, адрес и порт назначения, объём
+байт).
+.SH OPTIONS
+.TP
+.BR \-c ", " \-\-config " \fIPATH\fR"
+Путь к YAML-конфигурации (по умолчанию
+.IR /etc/passible/conf.yml ).
+.TP
+.BR \-l ", " \-\-logpath " \fIPATH\fR"
+Путь к файлу лога. Переопределяет
+.B log_file
+из конфигурации.
+.TP
+.BR \-d ", " \-\-debug
+Включить уровень \fBdebug\fR и напечатать итоговую конфигурацию.
+.TP
+.BR \-h ", " \-\-help
+Показать справку и выйти.
+.TP
+.BR \-v ", " \-\-version
+Показать версию и выйти.
+.SH EXIT STATUS
+.TP
+.B 0
+Успешное завершение.
+.TP
+.B 2
+Ошибка использования командной строки.
+.TP
+.B 3
+Ошибка конфигурации (синтаксис или недопустимые значения).
+.TP
+.B 4
+Ошибка ввода-вывода (файл лога, занятый порт Prometheus).
+.TP
+.B 5
+Недостаточно привилегий для eBPF.
+.TP
+.B 6
+Проблема ядра/BTF/eBPF (ядро < 5.8, нет BTF, ошибка загрузки).
+.TP
+.B 7
+Внутренняя ошибка.
+.SH SIGNALS
+.TP
+.B SIGINT, SIGTERM
+Корректная остановка: eBPF-программа открепляется, буферы сбрасываются.
+.TP
+.B SIGHUP
+Переоткрыть файл лога без потери строк (для logrotate).
+.SH FILES
+.TP
+.I /etc/passible/conf.yml
+Конфигурация по умолчанию.
+.TP
+.I /var/log/passible.log
+Лог по умолчанию из примера конфигурации.
+.TP
+.I /sys/kernel/btf/vmlinux
+BTF-информация ядра (CO-RE).
+.SH EXAMPLES
+Запуск с конфигурацией по умолчанию:
+.PP
+.RS 4
+.nf
+sudo passible \-c /etc/passible/conf.yml
+.fi
+.RE
+.PP
+Запуск с отдельным логом и отладочным выводом:
+.PP
+.RS 4
+.nf
+sudo passible \-d \-l /tmp/passible.log
+.fi
+.RE
+.PP
+Проверка метрик Prometheus:
+.PP
+.RS 4
+.nf
+curl \-s http://127.0.0.1:9090/metrics
+.fi
+.RE
+.SH PRIVILEGES
+Запуск от root:
+.PP
+.RS 4
+.nf
+sudo passible \-c /etc/passible/conf.yml
+.fi
+.RE
+.PP
+Либо выдача capabilities бинарнику:
+.PP
+.RS 4
+.nf
+sudo setcap cap_bpf,cap_perfmon,cap_net_admin,cap_sys_resource+ep \\
+    /usr/bin/passible
+.fi
+.RE
+.PP
+Готовый systemd unit
+.I passible.service
+запускает демон от непривилегированного пользователя
+.B passible
+с тем же набором capabilities.
+.SH SECURITY AND PRIVACY
+По умолчанию
+.B capture_payload: false
+— содержимое трафика не читается и не записывается. В лог попадают
+метаданные: время, pid, имя процесса, uid, протокол, IP/порт назначения,
+объём переданных байт. При включении
+.B capture_payload
+собираются только первые 128 байт (MAX_PAYLOAD); это повышает риск утечки
+чувствительных данных в лог.
+.PP
+Файл лога следует создавать с ограниченными правами (например,
+.I 0640 root:passible
+). Встроенная ротация по размеру ограничивает занимаемое место.
+.SH SEE ALSO
+.BR passible.conf (5),
+.I /usr/share/doc/passible/conf.yml.example
+(если установлен),
+.I README.md
+в репозитории.
