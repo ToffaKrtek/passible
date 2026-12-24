@@ -9,11 +9,10 @@
 *.o
 *.a
 *.so
-passible
+/passible
 
 # eBPF объекты и артефакты
 *.bpf.o
-*.bpf.c
 *.skel.h
 *.bpf.h
 

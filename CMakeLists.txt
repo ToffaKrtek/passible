@@ -85,3 +85,11 @@ if(PASSIBLE_BUILD_BPF)
   add_dependencies(passible passible_bpf)
 endif()
 
+# --- установка (FHS) ---
+install(TARGETS passible RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/etc/passible/conf.yml.example
+        DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/passible)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/packaging/logrotate/passible.logrotate
+        DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/logrotate.d
+        RENAME passible)
+

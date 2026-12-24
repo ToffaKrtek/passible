@@ -5,6 +5,8 @@
 log_file: /tmp/passible.log          # путь к файлу (при log_target: file)
 log_level: info                      # error | warning | info | debug
 log_target: file                     # file | journald | stderr | null
+log_max_size_mb: 100                 # ротация при превышении, 0 = выключить
+log_max_files: 5                     # сколько архивов хранить
 
 # --- Сеть ---
 network:
@@ -30,7 +32,7 @@ detection:
   heartbeat_min_repeats: 3
 
   # Энтропия payload (имеет смысл при capture_payload: true)
-  enable_entropy_check: true
+  enable_entropy_check: false
   max_entropy: 6
 
   # Порты майнинг-пулов (если список не задан — используется встроенный)

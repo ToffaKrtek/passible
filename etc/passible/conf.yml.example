@@ -1,0 +1,91 @@
+# passible — пример конфигурации
+# Скопируйте в /etc/passible/conf.yml и отредактируйте:
+#   sudo install -Dm644 etc/passible/conf.yml.example /etc/passible/conf.yml
+#
+# Все ключи необязательны: незаданные берут встроенные значения по умолчанию.
+# Булевы значения: true/false, yes/no, on/off, 1/0.
+
+# --- Логирование -----------------------------------------------------------
+# Путь к JSONL-логу (используется при log_target: file).
+log_file: /var/log/passible.log
+# Уровень: error | warning | info | debug.
+log_level: info
+# Куда писать: file | journald | stderr | null.
+log_target: file
+
+# Встроенная ротация файла лога по размеру.
+# log_max_size_mb: 0 — отключить встроенную ротацию (например, если
+# используется logrotate + SIGHUP).
+log_max_size_mb: 100
+# Сколько архивных файлов хранить (лог.1 … лог.N). 0 — архивы не хранить.
+log_max_files: 5
+
+# --- Сеть ------------------------------------------------------------------
+network:
+  # Игнорировать 127.0.0.0/8 и ::1.
+  ignore_localhost: true
+  # Игнорировать 10/8, 172.16/12, 192.168/16, 169.254/16, fe80::/10, fc00::/7.
+  ignore_private_networks: true
+  # Игнорировать известные публичные DNS-резолверы (8.8.8.8, 1.1.1.1, ...).
+  ignore_public_dns: true
+  # Дополнительные CIDR/адреса, которые не нужно отслеживать.
+  ignore_destinations:
+    - "10.0.0.0/8"
+    - "192.168.0.0/16"
+
+# --- Детекторы -------------------------------------------------------------
+detection:
+  # Процессы, события которых подавляются (точное совпадение comm).
+  trusted_processes:
+    - sshd
+    - nginx
+  # Порты, подключение к которым считается подозрительным.
+  suspicious_ports:
+    - 4444
+    - 5555
+
+  # Heartbeat-соединения (признак C2/майнеров).
+  # Минимальный интервал между переподключениями, сек.
+  min_heartbeat_interval_sec: 20
+  # Допустимое отклонение интервала, %.
+  heartbeat_jitter_pct: 20
+  # Сколько повторов нужно, чтобы выдать алерт.
+  heartbeat_min_repeats: 3
+
+  # Энтропия payload (имеет смысл только при capture_payload: true).
+  enable_entropy_check: false
+  max_entropy: 6
+
+  # Порты майнинг-пулов (если список не задан — используется встроенный).
+  enable_mining_pool_check: true
+  mining_pool_ports:
+    - 3333
+    - 4444
+    - 5555
+    - 7777
+    - 8008
+    - 9999
+    - 14444
+    - 14433
+    - 45700
+
+  # Долгоживущие соединения.
+  enable_long_lived_check: false
+  long_lived_min_duration_sec: 300
+  long_lived_min_events: 10
+
+  # DNS-туннелирование.
+  enable_dns_tunneling_check: false
+  dns_tunnel_min_queries: 50
+  dns_tunnel_window_sec: 60
+
+  # Сбор первых байт payload (ограничен MAX_PAYLOAD=128).
+  # По умолчанию выключено: passible не перехватывает содержимое трафика.
+  capture_payload: false
+
+# --- Prometheus ------------------------------------------------------------
+prometheus:
+  # Поднимать HTTP-сервер /metrics и /healthz (слушает 127.0.0.1).
+  enabled: true
+  # Порт (1-65535).
+  port: 9090
