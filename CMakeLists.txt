@@ -85,6 +85,12 @@ if(PASSIBLE_BUILD_BPF)
   add_dependencies(passible passible_bpf)
 endif()
 
+# --- тесты ---
+if(PASSIBLE_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
+
 # --- установка (FHS) ---
 set(SYSTEMD_UNIT_DIR "${CMAKE_INSTALL_LIBDIR}/systemd/system"
     CACHE PATH "Directory for systemd unit files")
